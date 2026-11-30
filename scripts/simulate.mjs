@@ -152,19 +152,21 @@ assert(stage.mode === (solo ? "solo" : "team"), "입장 후 진행 방식이 바
 // 재접속: 같은 토큰으로 돌아오면 인원이 늘지 않아야 합니다.
 const returning = bots[0];
 await until(() => plaza.size === playerCount && returning.personal, "전광판 광장 전원 표시", 8000);
-assert([...plaza.values()].every(player => player.avatar === null && Object.keys(player).sort().join() === "avatar,id,nickname,teamId"), "광장의 기본 캐릭터 또는 개인정보 처리 오류");
+assert([...plaza.values()].every(player => player.avatar === null && player.avatarBase === "male" && Object.keys(player).sort().join() === "avatar,avatarBase,id,nickname,teamId"), "광장의 기본 캐릭터 또는 개인정보 처리 오류");
 const avatar = "1" + BLANK_AVATAR.slice(1);
 const updatedAvatar = "2" + BLANK_AVATAR.slice(1);
 const returningId = returning.personal.playerId;
-for (const drawing of [avatar, updatedAvatar, null, updatedAvatar]) {
-  send(returning.socket, { t: "avatar", avatar: drawing });
-  await until(() => returning.personal.avatar === drawing && plaza.get(returningId)?.avatar === drawing, "캐릭터 저장 및 전광판 반영", 8000);
+for (const [drawing, avatarBase] of [[avatar, "male"], [updatedAvatar, "female"], [null, "female"], [updatedAvatar, "female"]]) {
+  send(returning.socket, { t: "avatar", avatar: drawing, avatarBase });
+  await until(() => returning.personal.avatar === drawing && returning.personal.avatarBase === avatarBase
+    && plaza.get(returningId)?.avatar === drawing && plaza.get(returningId)?.avatarBase === avatarBase, "캐릭터 저장 및 전광판 반영", 8000);
 }
 screen.close();
 plaza.clear();
 screen = await connect(code, onScreenMessage);
 send(screen, { t: "screen", key: screenKey });
-await until(() => plaza.size === playerCount && plaza.get(returningId)?.avatar === updatedAvatar, "전광판 재연결 후 캐릭터 표시", 8000);
+await until(() => plaza.size === playerCount && plaza.get(returningId)?.avatar === updatedAvatar
+  && plaza.get(returningId)?.avatarBase === "female", "전광판 재연결 후 캐릭터 표시", 8000);
 returning.personal = null;
 returning.socket.close();
 await sleep(200);
@@ -175,7 +177,7 @@ returning.socket = await connect(code, message => {
 });
 send(returning.socket, { t: "resume", token: returning.token });
 await until(() => returning.personal && stage.playerCount === playerCount, "재접속");
-assert(returning.personal.avatar === updatedAvatar, "캐릭터가 재접속 후 유지되지 않음");
+assert(returning.personal.avatar === updatedAvatar && returning.personal.avatarBase === "female", "캐릭터 그림 또는 실루엣이 재접속 후 유지되지 않음");
 console.log("통과: 광장 전원 표시·캐릭터 저장/수정/초기화·폰/전광판 재접속");
 
 const now = () => Date.now() + clock.offset;

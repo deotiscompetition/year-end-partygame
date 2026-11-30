@@ -11,6 +11,7 @@ import type { PlazaPlayer, ServerMessage, StageView, TeamView } from "@/game/pro
 import { secondsLeft, useNow, useRoom } from "@/room/useRoom";
 
 const noSubscribe = () => () => {};
+const MUSIC_LOOP_SECONDS = 30;
 const TABS = [{ id: "progress", label: "진행" }, { id: "ranking", label: "순위" }] as const;
 
 export function ScreenRoom() {
@@ -93,36 +94,43 @@ export function ScreenRoom() {
   );
 }
 
-/** 음악이 있는 게임 중 처음 것. 소리 켜기를 누를 때 미리 불러 둡니다. */
-const firstMusic = games.find(game => game.music)?.music;
-
 /**
- * 음악은 행사장 화면에서만 틀고 폰은 게임만 보여 줍니다. 게임 시작 순간이 곡의 0초이고, 화면을 늦게 열면 지금 시점부터 이어 틉니다.
+ * 게임별 곡은 행사장 화면에서만 재생하고, 라운드가 끝나거나 중단되면 처음 위치로 멈춥니다.
  * 브라우저는 사람이 한 번 눌러야 소리를 내므로, 소리 켜기를 누를 때 재생을 한 번 허락받아 둡니다.
  */
 function useGameMusic(stage: StageView | null, offset: number) {
   const audio = useRef<HTMLAudioElement>(null);
   const [on, setOn] = useState(false);
-  const music = (stage && stageGame(stage)?.music) ?? firstMusic;
-  const playing = on && stage?.phase === "playing" && stage.startedAt !== null && Boolean(stageGame(stage)?.music);
+  const music = stage ? stageGame(stage)?.music : undefined;
+  const playing = on && stage?.phase === "playing" && stage.startedAt !== null && Boolean(music);
   const startedAt = stage?.startedAt ?? null;
   useEffect(() => {
     const element = audio.current;
     if (!element) return;
     if (!playing || startedAt === null) {
       element.pause();
+      element.currentTime = 0;
       return;
     }
-    element.currentTime = Math.max(0, (Date.now() + offset - startedAt) / 1000);
-    // 곡 파일이 아직 없거나 재생이 막혀도 게임은 그대로 진행합니다.
+    element.currentTime = Math.max(0, (Date.now() + offset - startedAt) / 1000) % MUSIC_LOOP_SECONDS;
+    // 음원이 없어도 게임은 계속 진행하고, 현재 라운드의 음악만 반복합니다.
     element.play().catch(() => {});
-  }, [offset, playing, startedAt]);
+  }, [music?.src, offset, playing, startedAt]);
   function toggle() {
     const element = audio.current;
     if (!on && element) element.play().then(() => element.pause()).catch(() => {});
     setOn(value => !value);
   }
-  const element = music ? <audio ref={audio} src={music.src} preload="auto" /> : null;
+  const element = music ? (
+    <audio
+      ref={audio}
+      src={music.src}
+      preload="auto"
+      onTimeUpdate={event => {
+        if (event.currentTarget.currentTime >= MUSIC_LOOP_SECONDS) event.currentTarget.currentTime = 0;
+      }}
+    />
+  ) : null;
   return { on, toggle, element };
 }
 

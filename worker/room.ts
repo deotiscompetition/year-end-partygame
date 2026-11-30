@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import { BLANK_AVATAR } from "../src/game/avatar";
+import { BLANK_AVATAR, DEFAULT_AVATAR_BASE, type AvatarBase } from "../src/game/avatar";
 import catalog from "../src/content/games.json";
 import { applyInput, liveValue, newRun, rankPlayers, rankTeams, REFLEX_MAX_DELAY_MS, REFLEX_NO_RESPONSE_MS, valueLabel, type GameDef, type PlayerRank, type Run, type TeamRank } from "../src/game/engine";
 import {
@@ -35,7 +35,7 @@ const TOP_COUNT = 10;
 const MAX_MVPS = 5;
 
 type TeamState = TeamInfo & { score: number };
-type PlayerState = { id: string; teamId: string; name: string; nickname: string; token: string; score: number; prize?: boolean; avatar?: string | null };
+type PlayerState = { id: string; teamId: string; name: string; nickname: string; token: string; score: number; prize?: boolean; avatar?: string | null; avatarBase?: AvatarBase };
 
 type RoomState = {
   code: string;
@@ -172,6 +172,7 @@ export class Room extends DurableObject<Env> {
         const player = room.players.find(entry => entry.id === attachment.playerId);
         if (!player) return;
         player.avatar = message.avatar === BLANK_AVATAR ? null : message.avatar;
+        player.avatarBase = message.avatarBase;
         room.expiresAt = Date.now() + this.idleMs();
         await this.save();
         if (this.room !== room || !room.players.includes(player)) return;
@@ -276,7 +277,7 @@ export class Room extends DurableObject<Env> {
     if (room.players.some(player => player.nickname === message.nickname)) return this.fail(socket, "NICKNAME_TAKEN", "이미 쓰고 있는 닉네임이에요.");
     if (room.players.length >= MAX_PLAYERS) return this.fail(socket, "ROOM_FULL", `최대 ${MAX_PLAYERS}명까지 입장할 수 있어요.`);
     const player: PlayerState = {
-      id: randomToken().slice(0, 12), teamId: room.mode === "team" ? message.teamId : "", name: message.name, nickname: message.nickname, token: randomToken(), score: 0,
+      id: randomToken().slice(0, 12), teamId: room.mode === "team" ? message.teamId : "", name: message.name, nickname: message.nickname, token: randomToken(), score: 0, avatarBase: DEFAULT_AVATAR_BASE,
     };
     room.players.push(player);
     room.expiresAt = Date.now() + this.idleMs();
@@ -575,8 +576,8 @@ export class Room extends DurableObject<Env> {
     return { t: "stage", now: Date.now(), stage };
   }
 
-  private plazaPlayer({ id, nickname, teamId, avatar }: PlayerState): PlazaPlayer {
-    return { id, nickname, teamId, avatar: avatar ?? null };
+  private plazaPlayer({ id, nickname, teamId, avatar, avatarBase }: PlayerState): PlazaPlayer {
+    return { id, nickname, teamId, avatar: avatar ?? null, avatarBase: avatarBase ?? DEFAULT_AVATAR_BASE };
   }
 
   private plazaScores(): ServerMessage | null {
@@ -612,7 +613,7 @@ export class Room extends DurableObject<Env> {
     const room = this.room!;
     const ranked = room.playerRanking.find(entry => entry.playerId === player.id);
     return {
-      avatar: player.avatar ?? null,
+      avatar: player.avatar ?? null, avatarBase: player.avatarBase ?? DEFAULT_AVATAR_BASE,
       playerId: player.id, teamId: player.teamId, name: player.name, nickname: player.nickname, run: room.runs[player.id] ?? null,
       rank: ranked?.rank ?? null, ranked: room.playerRanking.length,
       score: player.score, overallRank: ranks.get(player.id) ?? room.players.length, playerCount: room.players.length,
