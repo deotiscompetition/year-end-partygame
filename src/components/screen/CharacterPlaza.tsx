@@ -16,7 +16,7 @@ export function CharacterPlaza({ players, teams, scores, playing = false }: {
             <li key={player.id} className="flex min-w-0 flex-col items-center rounded-lg bg-night/65 px-1 py-1.5">
               {playing && <span className="min-h-6 w-full break-keep text-center text-sm font-black text-gold tabular-nums">{scores?.get(player.id) ?? "…"}</span>}
               <div className="flex h-12 w-full items-center justify-center">
-                <AvatarArt avatar={player.avatar} color={color} className={playing
+                <AvatarArt avatar={player.avatar} base={player.avatarBase} className={playing
                   ? "size-11 motion-safe:animate-[character-step_900ms_ease-in-out_infinite]"
                   : "size-11"} />
               </div>

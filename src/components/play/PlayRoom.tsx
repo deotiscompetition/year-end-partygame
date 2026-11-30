@@ -122,8 +122,8 @@ export function PlayRoom() {
       <div className="min-h-0 flex-1">
         {editingAvatar && (
           <div className="h-full" hidden={!canEditAvatar}>
-            <AvatarEditor avatar={personal.avatar} connected={connected} onClose={() => setEditingAvatar(false)}
-              onSave={avatar => { setError(""); return send({ t: "avatar", avatar }); }} />
+            <AvatarEditor avatar={personal.avatar} avatarBase={personal.avatarBase} connected={connected} onClose={() => setEditingAvatar(false)}
+              onSave={(avatar, avatarBase) => { setError(""); return send({ t: "avatar", avatar, avatarBase }); }} />
             {error && <span role="alert" className="absolute inset-x-4 bottom-3 text-center text-berry">{error}</span>}
           </div>
         )}

@@ -18,7 +18,7 @@ export type GameDef = {
   /** 타자 게임 문장 */
   sentences?: string[];
   /** 리듬 게임 음악. 노트는 bpm 박자 위에 놓이고, 음악은 게임 시작 순간 0초부터 재생합니다. firstBeatMs는 곡에서 첫 박이 나오는 시각입니다. */
-  music?: { src: string; bpm: number; firstBeatMs: number };
+  music?: { src: string; bpm?: number; firstBeatMs?: number };
 };
 
 /** 팀 하나의 게임 진행 상태. 값이 전부 직렬화 가능해야 합니다. */

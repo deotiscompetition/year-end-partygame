@@ -6,3 +6,5 @@ export const AVATAR_PALETTE = [
   ["보라", "#c98bff"], ["검정", "#141521"],
 ] as const;
 export const BLANK_AVATAR = "0".repeat(AVATAR_CELLS);
+export type AvatarBase = "male" | "female";
+export const DEFAULT_AVATAR_BASE: AvatarBase = "male";
