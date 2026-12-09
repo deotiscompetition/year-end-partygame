@@ -1,4 +1,4 @@
-import type { GameMode, PublicRoom } from "../src/game/protocol";
+import type { GameMode } from "../src/game/protocol";
 import { Registry } from "./registry";
 import { Room, type Env } from "./room";
 
@@ -54,23 +54,10 @@ async function authorize(request: Request, env: Env): Promise<AdminBody | Respon
   return body;
 }
 
-const PUBLIC_ROOMS_CACHE_MS = 20000;
-let publicRooms: { at: number; rooms: PublicRoom[] } | null = null;
-
-/** 인트로 페이지용 공개 목록. 인증이 없으므로 코드·이름만 내보내고, 잠깐 보관해 방 목록 조회를 줄입니다. */
-async function listPublicRooms(env: Env): Promise<PublicRoom[]> {
-  if (publicRooms && Date.now() - publicRooms.at < PUBLIC_ROOMS_CACHE_MS) return publicRooms.rooms;
-  const entries = await env.REGISTRY.get(env.REGISTRY.idFromName("main")).list();
-  const rooms = entries.filter(entry => entry.ready && entry.phase !== "final").map(({ code, title }) => ({ code, title }));
-  publicRooms = { at: Date.now(), rooms };
-  return rooms;
-}
-
 const worker = {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname === "/api/ready") return json({ ok: true });
-    if (url.pathname === "/api/public/rooms" && request.method === "GET") return json({ rooms: await listPublicRooms(env) });
     if (!allowedOrigin(request, env)) return json({ error: "FORBIDDEN" }, 403);
 
     if (url.pathname === "/api/dashboard" && request.method === "POST") {

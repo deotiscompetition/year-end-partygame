@@ -90,10 +90,6 @@ await until(() => stage.title === "봇 테스트" && stage.teams.length === team
 assert(stage.mode === (solo ? "solo" : "team") && stage.gameIds.length === games.length, "방 설정이 저장되지 않음");
 assert(stage.billboardLines.join("|") === billboardLines.join("|") && stage.entryCode === "1234", "전광판 문구 또는 입장 코드가 저장되지 않음");
 
-// 공개 방 목록에는 코드와 이름만 있어야 합니다(비밀번호 없이 열리는 주소).
-const publicList = await (await fetch(`${base}/api/public/rooms`)).json();
-assert(publicList.rooms.every(room => Object.keys(room).sort().join() === "code,title"), "공개 목록에 다른 정보가 포함됨");
-
 const dashboard = async password => fetch(`${base}/api/dashboard`, { method: "POST", body: JSON.stringify({ password }) });
 assert((await dashboard("wrong")).status === 401, "대시보드가 잘못된 비밀번호를 통과시킴");
 const superPassword = options.password ?? "local-admin";

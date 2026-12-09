@@ -70,9 +70,6 @@ export type RoomEntry = {
   expiresAt: number;
 };
 
-/** 인트로 페이지에 공개되는 방 정보. 토큰이나 키를 넣지 않습니다. */
-export type PublicRoom = { code: string; title: string };
-
 export const MIN_DURATION_SEC = 5;
 export const MAX_DURATION_SEC = 180;
 
