@@ -35,6 +35,8 @@ export type TopPlayer = { nickname: string; display: string; teamId: string; lab
 /** mvps는 해당 라운드 개인 1등입니다. 동점이면 여러 명입니다. */
 export type PlayedGame = { gameId: string; winners: string[]; mvps: TopPlayer[] };
 export type GameMode = "team" | "solo";
+export const DEFAULT_BILLBOARD_LINES = ["2026년", "디오티스 패밀리 송년회", "오신 것을 환영합니다"] as const;
+export const DEFAULT_BILLBOARD_TICKER = "오늘도 함께해 주셔서 감사합니다.";
 /** 행사장 화면의 탭. 게임 시작 시 진행으로 돌아가고, 게임 중에는 바꿀 수 없습니다. */
 export type ScreenTab = "progress" | "ranking";
 /** 전체 라운드를 합산한 개인 순위 한 줄 */
@@ -84,6 +86,9 @@ export function withDuration(def: GameDef, durations: Record<string, number>): G
 export type StageView = {
   code: string;
   title: string;
+  entryCode: string;
+  billboardLines: [string, string, string];
+  billboardTicker: string;
   mode: GameMode;
   screenTab: ScreenTab;
   leaders: Leader[];
@@ -142,6 +147,8 @@ export const clientMessage = z.discriminatedUnion("t", [
     title: text(30),
     mode: z.enum(["team", "solo"]),
     entryCode: text(20),
+    billboardLines: z.tuple([text(40), text(40), text(40)]),
+    billboardTicker: text(300),
     teams: z.array(text(12)).max(MAX_TEAMS),
     gameIds: z.array(z.string().max(20)).min(1).max(30),
     durations: z.record(z.string().max(20), z.number().int().min(MIN_DURATION_SEC).max(MAX_DURATION_SEC)),

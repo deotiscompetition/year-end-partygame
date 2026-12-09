@@ -4,6 +4,7 @@ import { Crown, Volume2, VolumeX } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { CharacterPlaza } from "@/components/screen/CharacterPlaza";
+import { WelcomeBillboard } from "@/components/screen/WelcomeBillboard";
 import { RankingView, RoundResult } from "@/components/screen/NeonBoard";
 import { categoryLabel, ConnectionEnded, gameById, GameIcon, games, Notice, QrImage, stageGame } from "@/components/shared";
 import { averageLabel, type GameDef } from "@/game/engine";
@@ -46,6 +47,7 @@ export function ScreenRoom() {
   if (ended) return <ConnectionEnded ended={ended} onRetry={reconnect} />;
   if (error && !stage) return <Notice title={error} />;
   if (!stage) return <Notice title="화면을 연결하는 중…" />;
+  if (params.get("view") === "welcome") return <WelcomeBillboard stage={stage} origin={origin} />;
 
   const running = stage.phase === "countdown" || stage.phase === "playing";
   const tab = running ? "progress" : stage.screenTab;
@@ -96,13 +98,16 @@ export function ScreenRoom() {
 
 /**
  * 게임별 곡은 행사장 화면에서만 재생하고, 라운드가 끝나거나 중단되면 처음 위치로 멈춥니다.
- * 브라우저는 사람이 한 번 눌러야 소리를 내므로, 소리 켜기를 누를 때 재생을 한 번 허락받아 둡니다.
+ * 오디오 요소를 대기 중에도 유지해 소리 켜기 클릭으로 브라우저 재생을 허용받습니다.
  */
+const defaultMusic = games.find(game => game.music)?.music;
+
 function useGameMusic(stage: StageView | null, offset: number) {
   const audio = useRef<HTMLAudioElement>(null);
   const [on, setOn] = useState(false);
-  const music = stage ? stageGame(stage)?.music : undefined;
-  const playing = on && stage?.phase === "playing" && stage.startedAt !== null && Boolean(music);
+  const roundMusic = stage?.phase === "playing" ? stageGame(stage)?.music : undefined;
+  const music = roundMusic ?? defaultMusic;
+  const playing = on && stage?.phase === "playing" && stage.startedAt !== null && Boolean(roundMusic);
   const startedAt = stage?.startedAt ?? null;
   useEffect(() => {
     const element = audio.current;
@@ -121,16 +126,16 @@ function useGameMusic(stage: StageView | null, offset: number) {
     if (!on && element) element.play().then(() => element.pause()).catch(() => {});
     setOn(value => !value);
   }
-  const element = music ? (
+  const element = (
     <audio
       ref={audio}
-      src={music.src}
+      src={music?.src}
       preload="auto"
       onTimeUpdate={event => {
         if (event.currentTarget.currentTime >= MUSIC_LOOP_SECONDS) event.currentTarget.currentTime = 0;
       }}
     />
-  ) : null;
+  );
   return { on, toggle, element };
 }
 

@@ -3,7 +3,7 @@ import { BLANK_AVATAR, DEFAULT_AVATAR_BASE, type AvatarBase } from "../src/game/
 import catalog from "../src/content/games.json";
 import { applyInput, liveValue, newRun, rankPlayers, rankTeams, REFLEX_MAX_DELAY_MS, REFLEX_NO_RESPONSE_MS, valueLabel, type GameDef, type PlayerRank, type Run, type TeamRank } from "../src/game/engine";
 import {
-  clientMessage, COUNTDOWN_MS, displayName, MAX_ENTRY_ATTEMPTS, MAX_PLAYERS, rankByScore, TEAM_COLORS, withDuration,
+  clientMessage, COUNTDOWN_MS, DEFAULT_BILLBOARD_LINES, DEFAULT_BILLBOARD_TICKER, displayName, MAX_ENTRY_ATTEMPTS, MAX_PLAYERS, rankByScore, TEAM_COLORS, withDuration,
   type ClientMessage, type ErrorCode, type GameMode, type Leader, type ScreenTab, type Personal, type Phase, type PlayedGame, type PlazaPlayer, type RoundRecord, type ServerMessage, type StageView, type TeamInfo, type TopPlayer,
 } from "../src/game/protocol";
 import type { Registry } from "./registry";
@@ -50,6 +50,8 @@ type RoomState = {
   adminToken: string;
   screenKey: string;
   entryCode: string;
+  billboardLines: [string, string, string];
+  billboardTicker: string;
   phase: Phase;
   teams: TeamState[];
   players: PlayerState[];
@@ -85,7 +87,7 @@ export class Room extends DurableObject<Env> {
     ctx.blockConcurrencyWhile(async () => {
       const stored = await ctx.storage.get<RoomState>("room");
       // 설정 항목이 생기기 전에 만든 방도 그대로 열리게 기본값을 채웁니다.
-      const defaults = { title: "연말 대항전", mode: "team" as const, screenTab: "progress" as const, leaders: [], gameIds: games.map(game => game.id), durations: {}, rounds: [], createdAt: Date.now() };
+      const defaults = { title: "연말 대항전", mode: "team" as const, screenTab: "progress" as const, leaders: [], gameIds: games.map(game => game.id), durations: {}, rounds: [], createdAt: Date.now(), billboardLines: [...DEFAULT_BILLBOARD_LINES] as [string, string, string], billboardTicker: DEFAULT_BILLBOARD_TICKER };
       this.room = stored ? {
         ...defaults, ...stored,
         players: stored.players.map(player => ({ ...player, score: player.score ?? 0 })),
@@ -100,9 +102,10 @@ export class Room extends DurableObject<Env> {
       if (this.room) return new Response("exists", { status: 409 });
       const adminToken = randomToken();
       const screenKey = randomToken();
+      const mode = url.searchParams.get("mode") === "solo" ? "solo" : "team";
       this.room = {
-        code: url.searchParams.get("code") ?? "", title: url.searchParams.get("title") ?? "", mode: "team", screenTab: "progress", leaders: [], gameIds: games.map(game => game.id), durations: {}, rounds: [], createdAt: Date.now(),
-        adminToken, screenKey, entryCode: "", phase: "lobby", teams: [], players: [],
+        code: url.searchParams.get("code") ?? "", title: url.searchParams.get("title") ?? "", mode, screenTab: "progress", leaders: [], gameIds: games.map(game => game.id), durations: {}, rounds: [], createdAt: Date.now(),
+        adminToken, screenKey, entryCode: "", billboardLines: [...DEFAULT_BILLBOARD_LINES], billboardTicker: DEFAULT_BILLBOARD_TICKER, phase: "lobby", teams: [], players: [],
         gameId: null, seed: 0, phaseEndsAt: null, startedAt: null, runs: {}, teamRanking: [], playerRanking: [], top: [], played: [],
         expiresAt: Date.now() + this.idleMs(),
       };
@@ -382,6 +385,8 @@ export class Room extends DurableObject<Env> {
         const used = new Set(room.teams.filter(team => names.includes(team.name)).map(team => team.color));
         const free = TEAM_COLORS.filter(color => !used.has(color));
         room.title = message.title;
+        room.billboardLines = message.billboardLines;
+        room.billboardTicker = message.billboardTicker;
         room.gameIds = gameIds;
         room.durations = message.durations;
         room.entryCode = message.entryCode;
@@ -562,7 +567,8 @@ export class Room extends DurableObject<Env> {
       top = this.topPlayers(def, this.liveRanking.slice(0, TOP_COUNT).map(entry => entry.playerId));
     }
     const stage: StageView = {
-      code: room.code, title: room.title, mode: room.mode, screenTab: room.screenTab, leaders: room.leaders, gameIds: room.gameIds, durations: room.durations, phase: room.phase, gameId: room.gameId, seed: room.seed, phaseEndsAt: room.phaseEndsAt, startedAt: room.startedAt,
+      code: room.code, title: room.title, entryCode: room.entryCode, billboardLines: room.billboardLines, billboardTicker: room.billboardTicker,
+      mode: room.mode, screenTab: room.screenTab, leaders: room.leaders, gameIds: room.gameIds, durations: room.durations, phase: room.phase, gameId: room.gameId, seed: room.seed, phaseEndsAt: room.phaseEndsAt, startedAt: room.startedAt,
       teams: room.teams.map(team => {
         const stat = stats.get(team.id)!;
         return { ...team, members: stat.members, online: stat.online, finished: stat.finished, average: stat.playing ? stat.total / stat.playing : 0 };
