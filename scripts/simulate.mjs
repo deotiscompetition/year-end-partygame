@@ -29,7 +29,7 @@ const send = (socket, message) => socket.readyState === WebSocket.OPEN && socket
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const assert = (ok, message) => { if (!ok) throw new Error(message); };
 
-const created = await fetch(`${base}/api/rooms`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ password: options.password ?? "local-admin" }) });
+const created = await fetch(`${base}/api/rooms`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ password: options.password ?? "local-admin", mode: solo ? "solo" : "team" }) });
 assert(created.status === 201, `방 생성 실패: ${created.status}`);
 const { code, adminToken, screenKey } = await created.json();
 console.log(`방 ${code} · 참가자 ${playerCount}명 · ${solo ? "개인전" : `${teamCount}개 조`}`);
@@ -69,6 +69,7 @@ const admin = await connect(code, message => {
 send(admin, { t: "admin", token: adminToken });
 await until(() => stage && adminInfo, "관리자 연결");
 assert(adminInfo.screenKey === screenKey, "화면 키 불일치");
+assert(stage.mode === (solo ? "solo" : "team"), "방 생성 진행 방식이 저장되지 않음");
 
 // 입장 코드 전에는 들어올 수 없어야 합니다.
 const probeMessages = [];
@@ -81,10 +82,13 @@ assert(!probeMessages.some(message => message.t === "stage"), "입장 전 소켓
 const teamNames = Array.from({ length: teamCount }, (_, i) => `${i + 1}조`);
 // 관리자 설정: 방 이름, 사용할 게임, 게임별 시간(첫 게임만 20초로 변경).
 const customDuration = { [games[0].id]: 20 };
-const setup = { t: "setup", title: "봇 테스트", entryCode: "1234", teams: teamNames, gameIds: games.map(game => game.id), durations: customDuration };
+const billboardLines = ["시뮬레이션 첫 줄", "시뮬레이션 둘째 줄", "시뮬레이션 셋째 줄"];
+const billboardTicker = "봇 시뮬레이션 전광판 롤링 문구";
+const setup = { t: "setup", title: "봇 테스트", entryCode: "1234", teams: teamNames, gameIds: games.map(game => game.id), durations: customDuration, billboardLines, billboardTicker };
 send(admin, { ...setup, mode: solo ? "solo" : "team" });
-await until(() => stage.title === "봇 테스트" && stage.teams.length === teamCount, "방 설정");
+await until(() => stage.title === "봇 테스트" && stage.teams.length === teamCount && stage.billboardTicker === billboardTicker, "방 설정");
 assert(stage.mode === (solo ? "solo" : "team") && stage.gameIds.length === games.length, "방 설정이 저장되지 않음");
+assert(stage.billboardLines.join("|") === billboardLines.join("|") && stage.entryCode === "1234", "전광판 문구 또는 입장 코드가 저장되지 않음");
 
 // 공개 방 목록에는 코드와 이름만 있어야 합니다(비밀번호 없이 열리는 주소).
 const publicList = await (await fetch(`${base}/api/public/rooms`)).json();
@@ -92,9 +96,21 @@ assert(publicList.rooms.every(room => Object.keys(room).sort().join() === "code,
 
 const dashboard = async password => fetch(`${base}/api/dashboard`, { method: "POST", body: JSON.stringify({ password }) });
 assert((await dashboard("wrong")).status === 401, "대시보드가 잘못된 비밀번호를 통과시킴");
-const listed = async () => (await (await dashboard(options.password ?? "local-admin")).json()).rooms.find(room => room.code === code);
+const superPassword = options.password ?? "local-admin";
+const ticketResponse = await fetch(`${base}/api/tickets`, { method: "POST", body: JSON.stringify({ password: superPassword }) });
+assert(ticketResponse.status === 201, "슈퍼 관리자가 1일 이용권을 발급하지 못함");
+const { code: ticketCode } = await ticketResponse.json();
+const ticketRoomResponse = await fetch(`${base}/api/rooms`, { method: "POST", body: JSON.stringify({ ticketCode, title: "이용권 방", mode: "solo" }) });
+assert(ticketRoomResponse.status === 201, "유효한 이용권으로 방을 만들지 못함");
+const ticketRoom = await ticketRoomResponse.json();
+const replayResponse = await fetch(`${base}/api/rooms`, { method: "POST", body: JSON.stringify({ ticketCode, title: "중복 방", mode: "team" }) });
+assert(replayResponse.status === 403, "이용권을 두 번 사용해 방을 만들 수 있음");
+const listed = async () => (await (await dashboard(superPassword)).json()).rooms.find(room => room.code === code);
 await sleep(300);
 assert((await listed())?.title === "봇 테스트", "대시보드에 방이 보이지 않음");
+const ticketData = await (await dashboard(superPassword)).json();
+assert(ticketData.passes.some(pass => pass.roomCode === ticketRoom.code && pass.redeemedAt), "이용권 사용 상태가 관리자 목록에 저장되지 않음");
+await fetch(`${base}/api/rooms/${ticketRoom.code}/close`, { method: "POST", body: JSON.stringify({ password: superPassword }) });
 
 send(probe, { t: "enter", entryCode: "0000" });
 await sleep(200);

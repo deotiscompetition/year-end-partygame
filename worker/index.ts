@@ -1,4 +1,4 @@
-import type { PublicRoom } from "../src/game/protocol";
+import type { GameMode, PublicRoom } from "../src/game/protocol";
 import { Registry } from "./registry";
 import { Room, type Env } from "./room";
 
@@ -6,6 +6,7 @@ export { Registry, Room };
 
 const ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const MAX_TITLE = 30;
+const DAY_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_TITLE = "연말 대항전";
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
@@ -13,6 +14,17 @@ const json = (body: unknown, status = 200) =>
 function newCode(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(4));
   return [...bytes].map(b => ALPHABET[b % ALPHABET.length]).join("");
+}
+
+function newPassCode(): string {
+  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  const bytes = crypto.getRandomValues(new Uint8Array(12));
+  return [...bytes].map(byte => alphabet[byte % alphabet.length]).join("");
+}
+
+async function hashPass(code: string): Promise<string> {
+  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(code)));
+  return [...hash].map(byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
 /** 다른 사이트에서 방을 만들거나 접속하지 못하게 합니다. 로컬 개발에서는 폰 테스트를 위해 열어 둡니다. */
@@ -28,7 +40,7 @@ async function samePassword(a: string, b: string): Promise<boolean> {
   return left.every((byte, i) => byte === right[i]);
 }
 
-type AdminBody = { password?: unknown; title?: unknown };
+type AdminBody = { password?: unknown; ticketCode?: unknown; title?: unknown; mode?: unknown };
 
 /** 관리자 요청 확인. 통과하면 본문을, 아니면 오류 응답을 돌려줍니다. */
 async function authorize(request: Request, env: Env): Promise<AdminBody | Response> {
@@ -64,19 +76,55 @@ const worker = {
     if (url.pathname === "/api/dashboard" && request.method === "POST") {
       const auth = await authorize(request, env);
       if (auth instanceof Response) return auth;
-      return json({ rooms: await env.REGISTRY.get(env.REGISTRY.idFromName("main")).list() });
+      const registry = env.REGISTRY.get(env.REGISTRY.idFromName("main"));
+      return json({ rooms: await registry.list(), passes: await registry.listPasses() });
+    }
+
+    if (url.pathname === "/api/tickets" && request.method === "POST") {
+      const auth = await authorize(request, env);
+      if (auth instanceof Response) return auth;
+      const code = newPassCode();
+      const issuedAt = Date.now();
+      const pass = { id: crypto.randomUUID(), codeHash: await hashPass(code), issuedAt, expiresAt: issuedAt + DAY_MS, redeemedAt: null, roomCode: null, revokedAt: null };
+      await env.REGISTRY.get(env.REGISTRY.idFromName("main")).issuePass(pass);
+      return json({ code, pass: { id: pass.id, issuedAt, expiresAt: pass.expiresAt, redeemedAt: null, roomCode: null, revokedAt: null } }, 201);
+    }
+
+    const revokePass = /^\/api\/tickets\/([0-9a-f-]{36})\/revoke$/.exec(url.pathname);
+    if (revokePass && request.method === "POST") {
+      const auth = await authorize(request, env);
+      if (auth instanceof Response) return auth;
+      const revoked = await env.REGISTRY.get(env.REGISTRY.idFromName("main")).revokePass(revokePass[1], Date.now());
+      return json({ ok: revoked }, revoked ? 200 : 409);
     }
 
     if (url.pathname === "/api/rooms" && request.method === "POST") {
-      const auth = await authorize(request, env);
-      if (auth instanceof Response) return auth;
+      const ip = request.headers.get("CF-Connecting-IP") ?? "local";
+      const { success } = await env.ADMIN_LIMIT.limit({ key: ip });
+      if (!success) return json({ error: "RATE_LIMITED" }, 429);
+      const auth = await request.json<AdminBody>().catch(() => null);
+      if (!auth) return json({ error: "BAD_MESSAGE" }, 400);
+      const superAdmin = Boolean(env.ADMIN_PASSWORD && typeof auth.password === "string" && await samePassword(auth.password, env.ADMIN_PASSWORD));
+      const ticketCode = typeof auth.ticketCode === "string" ? auth.ticketCode.toUpperCase().replace(/[^A-Z2-9]/g, "") : "";
+      if (!superAdmin && !ticketCode) {
+        if (!env.ADMIN_PASSWORD) return json({ error: "ADMIN_PASSWORD_NOT_SET" }, 503);
+        return json({ error: "BAD_PASSWORD" }, 401);
+      }
+      const requestedMode = auth.mode ?? "team";
+      if (requestedMode !== "team" && requestedMode !== "solo") return json({ error: "BAD_MODE" }, 400);
+      const mode: GameMode = requestedMode;
       const title = typeof auth.title === "string" ? auth.title.trim().slice(0, MAX_TITLE) : "";
+      const registry = env.REGISTRY.get(env.REGISTRY.idFromName("main"));
+      const passHash = !superAdmin && ticketCode ? await hashPass(ticketCode) : null;
       for (let attempt = 0; attempt < 5; attempt++) {
         const code = newCode();
+        if (passHash && !await registry.redeemPass(passHash, Date.now(), code)) return json({ error: "TICKET_INVALID" }, 403);
         const stub = env.ROOMS.get(env.ROOMS.idFromName(code));
-        const query = new URLSearchParams({ code, title: title || DEFAULT_TITLE });
+        const query = new URLSearchParams({ code, title: title || DEFAULT_TITLE, mode });
         const response = await stub.fetch(`https://room/init?${query}`, { method: "POST" });
         if (response.ok) return json({ code, ...(await response.json<{ adminToken: string; screenKey: string }>()) }, 201);
+        if (passHash) await registry.releasePass(passHash, code);
+        if (passHash) return json({ error: "NO_CODE" }, 503);
       }
       return json({ error: "NO_CODE" }, 503);
     }

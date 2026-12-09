@@ -98,8 +98,10 @@ function AdminBody({ code, stage, info, offset, send, connected, error }: { code
       <div className={tab === "settings" ? "grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_340px]" : "hidden"}>
         <SetupForm stage={stage} entryCode={info.entryCode} send={send} />
         <section className={panel}>
-          <h2 className="mb-2 font-bold">행사장 화면 주소</h2>
-          <p className="mb-2 text-sm text-mist">행사장 컴퓨터 브라우저에 입력하면 QR과 게임 화면이 나옵니다.</p>
+          <h2 className="mb-2 font-bold">게임 전광판 주소</h2>
+          <p className="mb-2 text-sm text-mist">저장한 환영 문구와 참가 QR이 나옵니다. 이 방이 닫히면 주소도 사용할 수 없어요.</p>
+          <CopyField value={`${origin}/screen/?room=${code}&key=${info.screenKey}&view=welcome`} />
+          <h2 className="mb-2 mt-4 font-bold">게임 진행 화면 주소</h2>
           <CopyField value={`${origin}/screen/?room=${code}&key=${info.screenKey}`} />
           <h2 className="mb-2 mt-4 font-bold">참가자 입장 QR</h2>
           <div className="flex items-center gap-3">
@@ -150,6 +152,8 @@ function SetupForm({ stage, entryCode, send }: { stage: StageView; entryCode: st
     Object.fromEntries(games.map(game => [game.id, String(stage.durations[game.id] ?? game.durationSec)])));
   const [code, setCode] = useState(entryCode);
   const [teams, setTeams] = useState((stage.teams.length ? stage.teams.map(team => team.name) : catalog.site.defaultTeams).join("\n"));
+  const [billboardLines, setBillboardLines] = useState<[string, string, string]>(stage.billboardLines);
+  const [billboardTicker, setBillboardTicker] = useState(stage.billboardTicker);
   const [saved, setSaved] = useState(false);
   const names = teams.split("\n").map(name => name.trim()).filter(Boolean);
 
@@ -162,7 +166,7 @@ function SetupForm({ stage, entryCode, send }: { stage: StageView; entryCode: st
   function save(event: FormEvent) {
     event.preventDefault();
     const durations = Object.fromEntries(gameIds.filter(timed).map(id => [id, Number(seconds[id])]));
-    if (send({ t: "setup", title: title.trim(), mode, entryCode: code.trim(), teams: mode === "team" ? names : [], gameIds, durations })) {
+    if (send({ t: "setup", title: title.trim(), mode, entryCode: code.trim(), teams: mode === "team" ? names : [], gameIds, durations, billboardLines: billboardLines.map(line => line.trim()) as [string, string, string], billboardTicker: billboardTicker.trim() })) {
       setSaved(true);
       setTimeout(() => setSaved(false), 1500);
     }
@@ -192,6 +196,20 @@ function SetupForm({ stage, entryCode, send }: { stage: StageView; entryCode: st
           <textarea required rows={6} value={teams} onChange={event => setTeams(event.target.value)} className="rounded-lg border border-line bg-night px-3 py-2 text-base text-snow" />
         </label>
       )}
+      <fieldset className="flex flex-col gap-2">
+        <legend className="mb-1 font-bold">전광판 문구</legend>
+        {billboardLines.map((line, index) => (
+          <label key={index} className="flex flex-col gap-1 text-sm text-mist">
+            왼쪽 {index + 1}번째 줄
+            <input required maxLength={40} value={line} onChange={event => setBillboardLines(current => current.map((value, row) => row === index ? event.target.value : value) as [string, string, string])} className="rounded-lg border border-line bg-night px-3 py-2 text-base text-snow" />
+          </label>
+        ))}
+        <label className="flex flex-col gap-1 text-sm text-mist">
+          아래 롤링 문구
+          <textarea required maxLength={300} rows={2} value={billboardTicker} onChange={event => setBillboardTicker(event.target.value)} className="rounded-lg border border-line bg-night px-3 py-2 text-base text-snow" />
+        </label>
+        <p className="text-xs text-mist">색상과 네온 디자인은 전광판 기준으로 고정됩니다.</p>
+      </fieldset>
       <fieldset className="flex flex-col gap-1 text-sm">
         <legend className="mb-1 text-mist">사용할 게임과 제한 시간(초, {MIN_DURATION_SEC}~{MAX_DURATION_SEC}) · {gameIds.length}/{games.length}개 선택</legend>
         <div className="grid gap-x-4 gap-y-1 sm:grid-cols-2">
@@ -222,7 +240,7 @@ function SetupForm({ stage, entryCode, send }: { stage: StageView; entryCode: st
         </div>
       </fieldset>
       <div className="flex items-center gap-3">
-        <button className={button} disabled={running || !title.trim() || !code.trim() || (mode === "team" && (names.length === 0 || names.some(name => name.length > 12))) || gameIds.length === 0 || !secondsOk}>저장</button>
+        <button className={button} disabled={running || !title.trim() || !code.trim() || billboardLines.some(line => !line.trim()) || !billboardTicker.trim() || (mode === "team" && (names.length === 0 || names.some(name => name.length > 12))) || gameIds.length === 0 || !secondsOk}>저장</button>
         {running && <span className="text-sm text-mist">게임이 끝나면 저장할 수 있어요</span>}
         {saved && <span className="text-sm text-mist">저장했어요</span>}
         {!entryCode && <span className="text-sm text-gold">저장해야 참가자가 입장할 수 있어요</span>}
