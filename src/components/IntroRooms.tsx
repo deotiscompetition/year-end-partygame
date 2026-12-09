@@ -9,7 +9,7 @@ const REFRESH_MS = 60000;
 const MAX_REFRESH = 30;
 const noSubscribe = () => () => {};
 
-/** 입장할 수 있는 방의 QR. 방이 하나면 크게, 여러 개면 제목과 QR 목록으로 보여 줍니다. */
+/** 참여 가능한 게임방을 안내 페이지에 표시합니다. */
 export function IntroRooms() {
   const [rooms, setRooms] = useState<PublicRoom[]>([]);
   const origin = useSyncExternalStore(noSubscribe, () => window.location.origin, () => "");
@@ -40,20 +40,23 @@ export function IntroRooms() {
   }, []);
 
   if (rooms.length === 0) return null;
-  const single = rooms.length === 1;
   return (
     <section
       aria-label="입장 QR"
-      className="neon-frame flex min-h-0 shrink-0 flex-col gap-3 overflow-y-auto p-4 md:w-[38%]"
+      className="neon-frame flex flex-col gap-4 p-5 sm:p-7"
       style={{ "--glow": "#ff2fd0" } as React.CSSProperties}
     >
-      <h2 className="neon-text text-center text-2xl font-black">QR을 찍어 입장하세요</h2>
-      <ul className={`my-auto grid gap-4 ${single ? "grid-cols-1" : "grid-cols-2"}`}>
+      <div>
+        <h2 className="neon-text text-2xl font-black">참여 가능한 방</h2>
+        <p className="mt-1 text-sm text-mist">행사장 화면에서 입장 코드를 확인한 뒤 QR로 접속하세요.</p>
+      </div>
+      <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {rooms.map(room => (
           <li key={room.code}>
-            <a href={`/play/?room=${room.code}`} className="flex flex-col items-center gap-2 text-center">
-              <span className={`line-clamp-2 w-full font-bold break-keep ${single ? "text-2xl" : "text-base"}`}>{room.title}</span>
-              <QrImage value={`${origin}/play/?room=${room.code}`} size={single ? 300 : 150} label={`${room.title} 입장 QR`} />
+            <a href={`/play/?room=${room.code}`} className="flex h-full flex-col items-center gap-3 rounded-xl border border-line bg-panel/70 p-4 text-center hover:border-gold">
+              <span className="line-clamp-2 w-full font-bold break-keep">{room.title}</span>
+              <QrImage value={`${origin}/play/?room=${room.code}`} size={190} label={`${room.title} 입장 QR`} />
+              <span className="text-xs text-mist">눌러서 바로 입장</span>
             </a>
           </li>
         ))}
