@@ -1,7 +1,6 @@
 import { ArrowRight, Gamepad2, MonitorPlay, Smartphone, UsersRound } from "lucide-react";
 import Link from "next/link";
 import type { CSSProperties } from "react";
-import { IntroRooms } from "@/components/IntroRooms";
 import catalog from "@/content/games.json";
 
 const CYAN = "#00e5ff";
@@ -90,8 +89,6 @@ export default function IntroPage() {
             ))}
           </ol>
         </section>
-
-        <IntroRooms />
 
         <footer className="neon-frame flex flex-wrap items-center justify-between gap-4 p-5 sm:p-7" style={glow(CYAN)}>
           <div>
