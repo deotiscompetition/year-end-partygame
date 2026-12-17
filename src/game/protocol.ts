@@ -2,6 +2,7 @@
 import { z } from "zod";
 import { AVATAR_CELLS, AVATAR_PALETTE, type AvatarBase } from "./avatar";
 import { RHYTHM_LANES, type GameDef, type Run, type TeamRank } from "./engine";
+import type { TagFrame } from "./tag";
 
 export const MAX_PLAYERS = 500;
 export const MAX_TEAMS = 30;
@@ -108,6 +109,7 @@ export type PlayerSummary = { id: string; teamId: string; name: string; nickname
 
 /** 전광판 전용 정보. 참가자 실명과 접속 토큰은 포함하지 않습니다. */
 export type PlazaPlayer = { id: string; nickname: string; teamId: string; avatar: string | null; avatarBase: AvatarBase };
+export type TagLooks = Record<string, Pick<PlazaPlayer, "avatar" | "avatarBase">>;
 
 export type Personal = {
   avatar: string | null;
@@ -136,7 +138,8 @@ export const clientMessage = z.discriminatedUnion("t", [
   z.strictObject({ t: z.literal("enter"), entryCode: text(20) }),
   z.strictObject({ t: z.literal("join"), entryCode: text(20), teamId: z.string().max(32), name: text(20), nickname: text(12) }),
   z.strictObject({ t: z.literal("resume"), token: z.string().min(1).max(64) }),
-  z.strictObject({ t: z.literal("avatar"), avatar: z.string().length(AVATAR_CELLS).regex(new RegExp("^[0-" + AVATAR_PALETTE.length + "]+$")).nullable(), avatarBase: z.enum(["male", "female"]) }),
+  z.strictObject({ t: z.literal("tagMove"), x: z.number().min(-1).max(1), y: z.number().min(-1).max(1) }),
+  z.strictObject({ t: z.literal("avatar"), avatar: z.string().length(AVATAR_CELLS).regex(new RegExp("^[0-" + AVATAR_PALETTE.length + "]+$")).nullable(), avatarBase: z.enum(["male", "female", "cat", "bunny", "bear", "dino"]) }),
   // at은 입력이 실제로 일어난 서버 기준 시각입니다. 묶어 보내도 골인 순서가 밀리지 않습니다.
   z.strictObject({ t: z.literal("input"), inputs: z.array(z.strictObject({ at: z.number(), input: gameInput })).min(1).max(40) }),
   z.strictObject({
@@ -168,6 +171,8 @@ export type ErrorCode =
 
 export type ServerMessage =
   | { t: "stage"; now: number; stage: StageView }
+  | { t: "tag"; startedAt: number; frame: TagFrame }
+  | { t: "tagLooks"; startedAt: number; looks: TagLooks }
   | { t: "admin"; screenKey: string; entryCode: string; players: PlayerSummary[]; rounds: RoundRecord[] }
   | { t: "screenOk" }
   | { t: "plaza"; players: PlazaPlayer[] }

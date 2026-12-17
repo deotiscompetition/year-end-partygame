@@ -1,8 +1,8 @@
 "use client";
 
 import { useRef, useState, type PointerEvent } from "react";
-import { AvatarArt } from "@/components/AvatarArt";
-import { AVATAR_PALETTE, AVATAR_SIZE, BLANK_AVATAR, type AvatarBase } from "@/game/avatar";
+import { AvatarArt, FacePaint } from "@/components/AvatarArt";
+import { AVATAR_PALETTE, AVATAR_SIZE, BLANK_AVATAR, OUTFITS, outfitKey, type Outfit, type AvatarBase } from "@/game/avatar";
 
 type Point = { x: number; y: number };
 
@@ -11,9 +11,9 @@ export function AvatarEditor({ avatar, avatarBase, connected, onSave, onClose }:
 }) {
   const [drawing, setDrawing] = useState(avatar ?? BLANK_AVATAR);
   const [base, setBase] = useState<AvatarBase>(avatarBase);
-  const [ink, setInk] = useState(2);
+  const [ink, setInk] = useState(8);
   const pointer = useRef<{ id: number; point: Point } | null>(null);
-  const [requested, setRequested] = useState<string | null | undefined>(undefined);
+  const [requested, setRequested] = useState<{ face: string | null; suit: AvatarBase }>();
   const nextAvatar = drawing === BLANK_AVATAR ? null : drawing;
 
   function draw(event: PointerEvent<HTMLDivElement>, first = false) {
@@ -41,25 +41,31 @@ export function AvatarEditor({ avatar, avatarBase, connected, onSave, onClose }:
   return (
     <section className="mx-auto flex h-full w-full max-w-sm flex-col gap-3 overflow-y-auto p-4">
       <div className="flex items-center justify-between gap-2">
-        <h1 className="text-xl font-black">캐릭터 모양을 고르고 꾸며요</h1>
+        <h1 className="text-xl font-black">내 캐릭터 꾸미기</h1>
         <button type="button" className="rounded-lg border border-line px-3 py-2" onClick={onClose}>닫기</button>
       </div>
-      <div
-        aria-label="캐릭터 그리기 영역" role="img"
-        className="relative mx-auto aspect-square w-full max-w-[min(100%,48dvh)] shrink-0 touch-none overflow-hidden rounded-lg bg-[#35384d] ring-1 ring-line"
-        style={{ backgroundImage: "linear-gradient(to right,#ffffff18 1px,transparent 1px),linear-gradient(to bottom,#ffffff18 1px,transparent 1px)", backgroundSize: "5% 5%" }}
-        onPointerDown={event => draw(event, true)} onPointerMove={event => draw(event)}
-        onLostPointerCapture={event => { if (pointer.current?.id === event.pointerId) pointer.current = null; }}
-      >
-        <AvatarArt avatar={drawing} base={base} className="pointer-events-none absolute inset-0 size-full" />
-      </div>
-      <div className="grid grid-cols-2 gap-2" aria-label="캐릭터 모양 선택" role="group">
-        {([["male", "남성형"], ["female", "여성형"]] as const).map(([shape, label]) => (
-          <button key={shape} type="button" aria-pressed={base === shape} onClick={() => setBase(shape)}
-            className="flex items-center justify-center gap-2 rounded-lg border border-line py-2 font-bold aria-pressed:border-gold aria-pressed:text-gold">
-            <AvatarArt avatar={null} base={shape} className="size-8" />{label}
+      <h2 className="font-bold text-cyan-200">01　옷 선택하기</h2>
+      <div className="grid grid-cols-4 gap-1.5" role="group" aria-label="옷 선택하기">
+        {(Object.keys(OUTFITS) as Outfit[]).map(key => (
+          <button key={key} type="button" aria-pressed={outfitKey(base) === key}
+            onClick={() => setBase(key)}
+            className="rounded-xl border border-line bg-panel pb-2 text-xs font-bold aria-pressed:border-gold aria-pressed:bg-gold/10 aria-pressed:text-gold">
+            <AvatarArt base={key} avatar={nextAvatar} className="aspect-square w-full" />
+            {OUTFITS[key].name}
           </button>
         ))}
+      </div>
+      <h2 className="font-bold text-cyan-200">02　얼굴 그리기</h2>
+      <div className="flex shrink-0 items-center rounded-2xl bg-[radial-gradient(ellipse_at_left,#473593,#181731)] p-2">
+        <AvatarArt avatar={nextAvatar} base={base} className="aspect-square w-[39%]" />
+        <div className="relative aspect-square w-[61%] touch-none overflow-hidden rounded-xl bg-[#ffe3c4]"
+          aria-label="얼굴 그리기 영역" role="img"
+          style={{ backgroundImage: "linear-gradient(to right,#7536121a 1px,transparent 1px),linear-gradient(to bottom,#7536121a 1px,transparent 1px)", backgroundSize: "5% 5%" }}
+          onPointerDown={event => draw(event, true)} onPointerMove={event => draw(event)}
+          onLostPointerCapture={event => { if (pointer.current?.id === event.pointerId) pointer.current = null; }}>
+          <FacePaint avatar={drawing} />
+          {!nextAvatar && <span className="pointer-events-none absolute inset-0 grid place-items-center text-sm font-bold text-amber-900/60">여기에 그려요</span>}
+        </div>
       </div>
       <div className="flex flex-wrap justify-center gap-2" aria-label="그리기 색상" role="group">
         {AVATAR_PALETTE.map(([name, color], index) => (
@@ -72,13 +78,13 @@ export function AvatarEditor({ avatar, avatarBase, connected, onSave, onClose }:
           className="rounded-lg border border-line px-2 text-sm aria-pressed:bg-panel">지우개</button>
       </div>
       <div className="grid grid-cols-[auto_1fr] gap-2">
-        <button type="button" className="rounded-lg border border-line px-3" onClick={() => setDrawing(BLANK_AVATAR)}>비우기</button>
+        <button type="button" className="rounded-lg border border-line px-3" onClick={() => setDrawing(BLANK_AVATAR)}>기본 표정</button>
         <button type="button" className="rounded-lg bg-gold py-2 font-bold text-night disabled:opacity-50"
           disabled={!connected || (nextAvatar === avatar && base === avatarBase)}
-          onClick={() => { if (onSave(nextAvatar, base)) setRequested(nextAvatar); }}>전광판에 반영</button>
+          onClick={() => { if (onSave(nextAvatar, base)) setRequested({ face: nextAvatar, suit: base }); }}>캐릭터 저장</button>
       </div>
       <p role="status" className="min-h-5 text-center text-sm text-mist">
-        {requested !== undefined && (requested === avatar ? "전광판에 반영했어요." : "저장 요청을 보냈어요.")}
+        {requested !== undefined && (requested.face === avatar && requested.suit === avatarBase ? "저장했어요. 전광판과 술래잡기에 반영돼요." : "저장 요청을 보냈어요.")}
       </p>
     </section>
   );

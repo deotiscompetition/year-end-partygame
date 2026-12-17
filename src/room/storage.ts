@@ -17,5 +17,10 @@ const write = (key: string, value: string | null) => {
 
 export const loadAdmin = (code: string) => read(`admin:${code}`);
 export const saveAdmin = (code: string, token: string) => write(`admin:${code}`, token);
+export const saveFreeRoom = (code: string) => write("recentFreeRoom", code);
+export const loadFreeRoom = () => {
+  const code = read("recentFreeRoom");
+  return code && /^[A-Z2-9]{4}$/.test(code) && loadAdmin(code) ? code : null;
+};
 export const loadPlayer = (code: string) => read(`player:${code}`);
 export const savePlayer = (code: string, token: string | null) => write(`player:${code}`, token);

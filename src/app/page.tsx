@@ -38,17 +38,23 @@ export default function IntroPage() {
             <p className="max-w-3xl text-base leading-8 text-mist sm:text-lg">{site.description}</p>
             <div className="flex flex-wrap gap-3">
               <a href="/backstage/" className="inline-flex items-center gap-2 rounded-xl bg-gold px-5 py-3 font-black text-night">
-                방 만들기 <ArrowRight aria-hidden className="size-5" />
+                무료로 방 만들기 <ArrowRight aria-hidden className="size-5" />
               </a>
+              {site.coffeeProfile && (
+                <a href="/api/coffee" target="_blank" rel="noopener noreferrer" className="rounded-xl border border-gold px-5 py-3 font-bold text-gold">
+                  ☕ {site.coffeeLabel}
+                </a>
+              )}
               <a href="#how-to-play" className="rounded-xl border border-line px-5 py-3 font-bold">이용 방법 보기</a>
             </div>
           </div>
 
           <aside className="neon-frame flex flex-col items-center gap-3 p-7 text-center" style={glow(PINK)}>
-            <p className="text-sm font-bold text-mist">행사 분위기를 살리는</p>
+            <div role="img" aria-label="동물 옷을 입고 달리는 3D 술래잡기 캐릭터" className="aspect-[2.3] w-full rounded-2xl bg-[url(/tag-party.png)] bg-cover bg-center" />
+            <p className="text-sm font-bold text-cyan-200">개인전 전용 · 3D 술래잡기</p>
             <strong className="neon-text text-7xl font-black sm:text-8xl" style={glow(CYAN)}>{gameCount}</strong>
             <h2 className="neon-text text-2xl font-black" style={glow(PINK)}>가지 미니게임</h2>
-            <p className="max-w-xs text-sm leading-6 text-mist">순발력·두뇌·리듬 게임을 함께 즐기고, 큰 화면에서 실시간 점수를 확인해요.</p>
+            <p className="max-w-xs text-sm leading-6 text-mist">3D 술래잡기·두뇌·리듬 게임을 함께 즐기고, 큰 화면에서 실시간 점수를 확인해요.</p>
           </aside>
         </section>
 

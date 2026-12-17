@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ClientMessage, ServerMessage, StageView } from "@/game/protocol";
+import type { ClientMessage, ServerMessage, StageView, TagLooks } from "@/game/protocol";
+import type { TagFrame } from "@/game/tag";
 
 function socketUrl(code: string): string {
   const { protocol, hostname, host } = window.location;
@@ -26,6 +27,8 @@ export function useRoom({ code, hello, onMessage }: Options) {
   const [ended, setEnded] = useState<"closed" | "lost" | null>(null);
   const [session, setSession] = useState(0);
   const [stage, setStage] = useState<StageView | null>(null);
+  const [tag, setTag] = useState<TagFrame | null>(null);
+  const [tagLooks, setTagLooks] = useState<TagLooks>({});
   const [offset, setOffset] = useState(0);
   const socketRef = useRef<WebSocket | null>(null);
   const handlers = useRef({ hello, onMessage });
@@ -39,18 +42,35 @@ export function useRoom({ code, hello, onMessage }: Options) {
     let retry = 0;
     let timer: ReturnType<typeof setTimeout>;
     let best = -Infinity;
+    let tagStart: number | null = null;
+    function resetTag(startedAt: number | null) {
+      tagStart = startedAt;
+      setTag(null);
+      setTagLooks({});
+    }
     function open() {
       const socket = new WebSocket(socketUrl(code));
       socketRef.current = socket;
       socket.onopen = () => {
+        if (closed) return;
         retry = 0;
+        resetTag(null);
         setConnected(true);
         const message = handlers.current.hello();
         if (message) socket.send(JSON.stringify(message));
       };
       socket.onmessage = event => {
+        if (closed) return;
         const message = JSON.parse(String(event.data)) as ServerMessage;
+        if (message.t === "tag" || message.t === "tagLooks") {
+          if (message.startedAt !== tagStart) return;
+          if (message.t === "tag") setTag(message.frame);
+          else setTagLooks(current => ({ ...current, ...message.looks }));
+        }
         if (message.t === "stage") {
+          const { gameId, phase, startedAt } = message.stage;
+          const next = message.stage.mode === "solo" && gameId === "tag" && phase === "playing" ? startedAt : null;
+          if (tagStart !== next) resetTag(next);
           setStage(message.stage);
           // 지연이 가장 작았던 메시지가 서버 시각에 가장 가깝습니다.
           const measured = message.now - Date.now();
@@ -63,8 +83,10 @@ export function useRoom({ code, hello, onMessage }: Options) {
         handlers.current.onMessage?.(message);
       };
       socket.onclose = event => {
+        if (closed) return;
+        resetTag(null);
         setConnected(false);
-        if (closed || event.code === 1000 || event.code === 4001 || event.code === 4002) return;
+        if (event.code === 1000 || event.code === 4001 || event.code === 4002) return;
         if (retry >= MAX_RETRIES) {
           setEnded("lost");
           return;
@@ -95,7 +117,7 @@ export function useRoom({ code, hello, onMessage }: Options) {
     return true;
   }, []);
 
-  return { connected, stage, offset, send, ended, reconnect };
+  return { connected, stage, tag, tagLooks, offset, send, ended, reconnect };
 }
 
 /** 화면 타이머용. 주기적으로 현재 시각을 갱신합니다. */

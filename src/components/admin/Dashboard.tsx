@@ -1,17 +1,18 @@
 "use client";
 
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { PHASE_LABELS } from "@/components/shared";
 import catalog from "@/content/games.json";
 import type { GameMode, RoomEntry } from "@/game/protocol";
-import { saveAdmin } from "@/room/storage";
+import { loadFreeRoom, saveFreeRoom, saveAdmin } from "@/room/storage";
 import { useNow } from "@/room/useRoom";
 
 const REFRESH_MS = 30000;
 /** 자동 갱신은 15분 뒤 멈춥니다. 켜 둔 탭이 요청을 계속 만들지 않게 합니다. */
 const MAX_AUTO_REFRESH = 30;
 const ERRORS: Record<string, string> = {
+  DAILY_LIMIT: "같은 브라우저 정보로 오늘 이미 방을 만들었어요. 한국 시간 자정 이후 다시 이용해 주세요.",
   BAD_PASSWORD: "비밀번호가 맞지 않아요.",
   RATE_LIMITED: "요청이 너무 많아요. 잠시 후 다시 시도해 주세요.",
   ADMIN_PASSWORD_NOT_SET: "서버에 관리자 비밀번호가 등록되지 않았어요.",
@@ -29,7 +30,9 @@ async function post<T>(path: string, body: object): Promise<T> {
   return data;
 }
 
+const noSubscribe = () => () => {};
 export function Dashboard() {
+  const recent = useSyncExternalStore(noSubscribe, loadFreeRoom, () => null);
   // 비밀번호는 저장하지 않습니다. 새로고침하면 다시 입력합니다.
   const [password, setPassword] = useState("");
   const [rooms, setRooms] = useState<RoomEntry[] | null>(null);
@@ -62,6 +65,10 @@ export function Dashboard() {
           <h1 className="text-4xl font-black text-gold">{catalog.site.name}</h1>
           <p className="mt-2 text-mist">{catalog.site.tagline}</p>
         </header>
+        {recent && <a className="text-center font-bold text-cyan-200 underline" href={`/backstage/?room=${recent}`}>최근 무료 방으로 돌아가기 · {recent} (만료 전까지)</a>}
+        <TicketRoomForm free />
+        <details><summary className="mb-3 cursor-pointer text-mist">이용권 또는 관리자 로그인</summary>
+        <TicketRoomForm />
         <form onSubmit={login} className={`${panel} flex flex-col gap-3`}>
           <h2 className="text-lg font-bold">슈퍼 관리자 대시보드</h2>
           <label className="flex flex-col gap-1 text-sm text-mist">
@@ -71,7 +78,7 @@ export function Dashboard() {
           {error && <p role="alert" className="text-sm text-berry">{error}</p>}
           <button disabled={busy} className="rounded-lg bg-gold py-3 font-bold text-night disabled:opacity-50">{busy ? "확인 중…" : "슈퍼 관리자 로그인"}</button>
         </form>
-        <TicketRoomForm />
+        </details>
         <p className="text-center text-sm text-mist">참가자는 행사장 화면의 QR을 폰 카메라로 찍어 주세요.</p>
       </main>
     );
@@ -81,7 +88,7 @@ export function Dashboard() {
 
 type RoomPassView = { id: string; issuedAt: number; expiresAt: number; redeemedAt: number | null; roomCode: string | null; revokedAt: number | null };
 
-function TicketRoomForm() {
+function TicketRoomForm({ free = false }: { free?: boolean }) {
   const router = useRouter();
   const [ticketCode, setTicketCode] = useState("");
   const [title, setTitle] = useState("");
@@ -94,8 +101,9 @@ function TicketRoomForm() {
     setBusy(true);
     setError("");
     try {
-      const room = await post<{ code: string; adminToken: string }>("/api/rooms", { ticketCode, title, mode });
+      const room = await post<{ code: string; adminToken: string }>("/api/rooms", free ? { free, title, mode } : { ticketCode, title, mode });
       saveAdmin(room.code, room.adminToken);
+      if (free) saveFreeRoom(room.code);
       router.push(`/backstage/?room=${room.code}`);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "방을 만들지 못했어요.");
@@ -106,13 +114,18 @@ function TicketRoomForm() {
 
   return (
     <form onSubmit={create} className={`${panel} flex flex-col gap-3`}>
+      {free ? <>
+        <h2 className="text-xl font-black text-gold">무료 방 만들기</h2>
+        <p className="text-sm leading-6 text-mist">{catalog.site.freeInfo}</p>
+      </> : <>
       <h2 className="text-lg font-bold">1일 이용권으로 방 만들기</h2>
       <p className="text-sm text-mist">슈퍼 관리자가 발급한 이용권으로 방 1개를 만들 수 있습니다. 코드는 발급 후 24시간 동안 사용할 수 있어요.</p>
       <label className="flex flex-col gap-1 text-sm text-mist">이용권 코드<input required maxLength={12} value={ticketCode} onChange={event => setTicketCode(event.target.value.toUpperCase())} className={field} /></label>
+      </>}
       <label className="flex flex-col gap-1 text-sm text-mist">방 이름<input maxLength={30} value={title} onChange={event => setTitle(event.target.value)} placeholder="예: 행사 게임" className={field} /></label>
       <fieldset className="flex gap-4 text-sm text-mist"><legend>진행 방식</legend><label className="flex items-center gap-2"><input type="radio" checked={mode === "team"} onChange={() => setMode("team")} />조 대항전</label><label className="flex items-center gap-2"><input type="radio" checked={mode === "solo"} onChange={() => setMode("solo")} />개인전</label></fieldset>
       {error && <p role="alert" className="text-sm text-berry">{error}</p>}
-      <button disabled={busy || !ticketCode.trim()} className="rounded-lg bg-gold py-3 font-bold text-night disabled:opacity-50">{busy ? "만드는 중…" : "이용권으로 방 만들기"}</button>
+      <button disabled={busy || (!free && !ticketCode.trim())} className="rounded-lg bg-gold py-3 font-bold text-night disabled:opacity-50">{busy ? "만드는 중…" : free ? "무료로 방 만들기" : "이용권으로 방 만들기"}</button>
     </form>
   );
 }

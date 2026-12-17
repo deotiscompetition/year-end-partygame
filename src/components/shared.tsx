@@ -37,6 +37,22 @@ export function GameIcon({ name, className }: { name: string; className?: string
   return <Icon aria-hidden className={className} />;
 }
 
+const artPositions: Record<string, string> = {
+  keys: "left top", rhythm: "right top", mole: "left bottom", race: "right bottom",
+};
+
+export function GameArt({ game, compact = false, screen = false }: { game: GameDef; compact?: boolean; screen?: boolean }) {
+  const position = artPositions[game.id];
+  if (!position && game.kind !== "tag") {
+    return <GameIcon name={game.icon} className={compact ? "size-6 shrink-0 text-gold" : screen ? "size-48 text-gold" : "size-20 text-gold"} />;
+  }
+  const size = compact ? "w-14 shrink-0 rounded-lg" : screen ? "w-[36%] rounded-3xl" : "w-[min(65vw,33dvh)] rounded-2xl";
+  return <span aria-hidden className={`block ${size}`} style={position
+    ? { aspectRatio: "3/2", backgroundImage: "url(/game-art.png)", backgroundSize: "200% 200%", backgroundPosition: position }
+    : { aspectRatio: "2.3", backgroundImage: "url(/tag-party.png)", backgroundSize: "cover" }
+  } />;
+}
+
 export const categoryLabel = (category: string) => (category === "speed" ? "순발력" : "두뇌");
 
 export function QrImage({ value, size, label }: { value: string; size: number; label: string }) {

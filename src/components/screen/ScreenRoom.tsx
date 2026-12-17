@@ -3,10 +3,11 @@
 import { Crown, Volume2, VolumeX } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { TagView } from "@/components/TagGame";
 import { CharacterPlaza } from "@/components/screen/CharacterPlaza";
 import { WelcomeBillboard } from "@/components/screen/WelcomeBillboard";
 import { RankingView, RoundResult } from "@/components/screen/NeonBoard";
-import { categoryLabel, ConnectionEnded, gameById, GameIcon, games, Notice, QrImage, stageGame } from "@/components/shared";
+import { categoryLabel, ConnectionEnded, gameById, GameArt, GameIcon, games, Notice, QrImage, stageGame } from "@/components/shared";
 import { averageLabel, type GameDef } from "@/game/engine";
 import type { PlazaPlayer, ServerMessage, StageView, TeamView } from "@/game/protocol";
 import { secondsLeft, useNow, useRoom } from "@/room/useRoom";
@@ -22,7 +23,7 @@ export function ScreenRoom() {
   const [error, setError] = useState("");
   const [plaza, setPlaza] = useState<PlazaPlayer[]>([]);
   const [records, setRecords] = useState<Extract<ServerMessage, { t: "plazaScores" }> | null>(null);
-  const { stage, offset, connected, ended, reconnect, send } = useRoom({
+  const { stage, tag, tagLooks, offset, connected, ended, reconnect, send } = useRoom({
     code,
     hello: () => (key ? { t: "screen", key } : null),
     onMessage: message => {
@@ -88,7 +89,7 @@ export function ScreenRoom() {
         {tab === "progress" && stage.phase === "select" && <Select stage={stage} url={url} />}
         {tab === "progress" && stage.phase === "rules" && <Rules def={stageGame(stage)!} />}
         {tab === "progress" && stage.phase === "countdown" && <Countdown stage={stage} offset={offset} />}
-        {tab === "progress" && stage.phase === "playing" && <Playing stage={stage} offset={offset} players={plaza} scores={records?.startedAt === stage.startedAt ? new Map(records.scores) : undefined} />}
+        {tab === "progress" && stage.phase === "playing" && <Playing looks={tagLooks} tag={tag} stage={stage} offset={offset} players={plaza} scores={records?.startedAt === stage.startedAt ? new Map(records.scores) : undefined} />}
         {tab === "progress" && stage.phase === "result" && <RoundResult stage={stage} />}
         {tab === "progress" && stage.phase === "final" && <Final stage={stage} />}
       </div>
@@ -180,7 +181,7 @@ function Select({ stage, url }: { stage: StageView; url: string }) {
           return (
             <li key={game.id} className="flex min-h-0 flex-col justify-center overflow-hidden rounded-xl border border-line bg-panel/85 px-4 py-1.5">
               <div className="flex items-center gap-2">
-                <GameIcon name={game.icon} className="size-7 shrink-0 text-gold" />
+                <GameArt game={game} compact />
                 <div className="min-w-0">
                   <p className="truncate text-xl font-black">{game.name}</p>
                   <p className="text-xs text-mist">{categoryLabel(game.category)} · {stage.durations[game.id] ?? game.durationSec}초</p>
@@ -249,7 +250,7 @@ function RoundLog({ stage }: { stage: StageView }) {
 function Rules({ def }: { def: GameDef }) {
   return (
     <div className="flex h-full items-center justify-center gap-16">
-      <GameIcon name={def.icon} className="size-48 text-gold" />
+      <GameArt game={def} screen />
       <div>
         <p className="text-xl text-mist">{categoryLabel(def.category)} · {def.durationSec}초</p>
         <h2 className="my-2 text-7xl font-black">{def.name}</h2>
@@ -278,7 +279,9 @@ function Countdown({ stage, offset }: { stage: StageView; offset: number }) {
   );
 }
 
-function Playing({ stage, offset, players, scores }: {
+function Playing({ stage, offset, players, scores, tag, looks }: {
+  looks: ReturnType<typeof useRoom>["tagLooks"];
+  tag: ReturnType<typeof useRoom>["tag"];
   stage: StageView; offset: number; players: PlazaPlayer[]; scores?: ReadonlyMap<string, string>;
 }) {
   const now = useNow();
@@ -300,7 +303,8 @@ function Playing({ stage, offset, players, scores }: {
           ))}
         </ul>
       )}
-      <CharacterPlaza players={players} teams={stage.teams} scores={scores} playing />
+      {def.kind === "tag" ? <div className="min-h-0 flex-1"><TagView looks={looks} frame={tag} /></div> :
+        <CharacterPlaza players={players} teams={stage.teams} scores={scores} playing />}
     </div>
   );
 }
