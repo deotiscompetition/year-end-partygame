@@ -1,6 +1,8 @@
 "use client";
 
-import { GameArt } from "@/components/shared";
+import type { AvatarBase } from "@/game/avatar";
+import { MolePark } from "./MolePark";
+import { PlayerStage } from "./PlayerStage";
 
 import clsx from "clsx";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
@@ -10,7 +12,8 @@ import {
 } from "@/game/engine";
 import { INPUT_FLUSH_MS, type ClientMessage } from "@/game/protocol";
 
-type Props = {
+type Appearance = { avatar: string | null; avatarBase: AvatarBase };
+type Props = Appearance & {
   def: GameDef;
   seed: number;
   startedAt: number;
@@ -27,8 +30,9 @@ type Pending = { at: number; input: GameInput };
 const MAX_BATCH = 40;
 
 /** 입력은 화면에 바로 반영하고, 서버에는 묶어서 보냅니다. 규칙 함수가 같아 양쪽 결과가 일치합니다. */
-export function GamePad({ def, seed, startedAt, initialRun, playerId, offset, timeLeft, liveRank, send }: Props) {
+export function GamePad({ avatar, avatarBase, def, seed, startedAt, initialRun, playerId, offset, timeLeft, liveRank, send }: Props) {
   const [run, setRun] = useState<Run>(() => initialRun ?? newRun());
+  const [lastInput, setLastInput] = useState<GameInput | null>(null);
   const pending = useRef<Pending[]>([]);
   const runRef = useRef(run);
 
@@ -52,6 +56,7 @@ export function GamePad({ def, seed, startedAt, initialRun, playerId, offset, ti
     if (next === runRef.current) return runRef.current;
     runRef.current = next;
     setRun(next);
+    setLastInput(input);
     const last = pending.current.at(-1);
     // 연타와 타자 입력은 한 건으로 합쳐 메시지를 줄입니다.
     if (input.type === "count" && last?.input.type === "count" && last.input.n < 30) last.input = { type: "count", n: last.input.n + input.n };
@@ -75,8 +80,9 @@ export function GamePad({ def, seed, startedAt, initialRun, playerId, offset, ti
         )}
         <span className="rounded-full bg-gold px-3 text-lg font-black tabular-nums text-night">{timeLeft}</span>
       </div>
-      <div className="relative min-h-0 flex-1">
-        {done ? <Finished def={def} run={run} /> : <Controls def={def} run={run} act={act} seed={seed} startedAt={startedAt} offset={offset} playerId={playerId} />}
+      {def.id !== "mole" && <PlayerStage def={def} run={run} avatar={avatar} avatarBase={avatarBase} input={lastInput} done={done} />}
+      <div className="relative min-h-0 flex-1 [container-type:size]">
+        {done ? <Finished def={def} run={run} /> : <Controls avatar={avatar} avatarBase={avatarBase} def={def} run={run} act={act} seed={seed} startedAt={startedAt} offset={offset} playerId={playerId} />}
       </div>
     </section>
   );
@@ -92,7 +98,7 @@ function Finished({ def, run }: { def: GameDef; run: Run }) {
   );
 }
 
-type Controls = { def: GameDef; run: Run; act: (input: GameInput) => Run; seed: number; startedAt: number; offset: number; playerId: string };
+type Controls = Appearance & { def: GameDef; run: Run; act: (input: GameInput) => Run; seed: number; startedAt: number; offset: number; playerId: string };
 
 function Controls(props: Controls) {
   switch (props.def.kind) {
@@ -178,10 +184,17 @@ function Rub({ run, act }: Controls) {
 }
 
 function Race({ run, act }: Controls) {
-  const pad = "flex flex-1 items-center justify-center rounded-2xl text-7xl font-black transition-colors";
+  const pad = "relative flex min-h-0 flex-1 flex-col items-center justify-center gap-3 overflow-hidden rounded-[2rem] border-t-4 border-white/40 text-xl font-black shadow-[inset_0_-10px_0_#0003] transition-transform active:scale-95";
   const foot = (side: "L" | "R") => (
-    <button onPointerDown={() => act({ type: "foot", foot: side })} aria-label={side === "L" ? "왼발" : "오른발"} className={clsx(pad, run.lastFoot === side ? "bg-panel text-mist" : "bg-gold text-night")}>
-      {side}
+    <button onPointerDown={() => act({ type: "foot", foot: side })} aria-label={side === "L" ? "왼발" : "오른발"} className={clsx(pad, run.lastFoot === side ? "bg-slate-800 text-slate-500" : side === "L" ? "bg-linear-to-b from-cyan-300 to-blue-600 text-white" : "bg-linear-to-b from-orange-300 to-rose-600 text-white")}>
+      <svg viewBox="0 0 100 180" aria-hidden className={clsx("h-[min(60%,35cqh)] w-3/5 drop-shadow-lg", side === "R" && "-scale-x-100")} fill="currentColor">
+        <g transform="rotate(-10 50 90)">
+          <path d="M25 104C19 90 9 72 12 49C15 23 32 6 56 9C83 11 94 42 86 70L73 105Z" />
+          <path d="M26 116L73 117C83 153 70 172 50 172C30 172 20 153 26 116Z" />
+          <path d="M20 47L49 35L80 47M22 67L49 55L78 67M28 86L49 76L72 86M35 140H65" stroke="#142548" strokeOpacity=".3" strokeWidth="8" strokeLinecap="round" fill="none" />
+        </g>
+      </svg>
+      {side === "L" ? "왼발" : "오른발"}
     </button>
   );
   return (
@@ -417,7 +430,7 @@ function Rhythm({ def, run, act, seed, startedAt, offset }: Controls) {
       </div>
       {/* 발판 그림 위에 다섯 칸 크기의 버튼을 겹칩니다. 눌린 칸은 같은 색으로 잠깐 빛납니다. */}
       <div className="shrink-0 p-2">
-        <div className="relative mx-auto aspect-square" style={{ height: "min(36dvh, calc(100vw - 16px))" }}>
+        <div className="relative mx-auto aspect-square" style={{ height: "min(36dvh, 45cqh, calc(100vw - 16px))" }}>
           {/* eslint-disable-next-line @next/next/no-img-element -- 정적 배포라 이미지 최적화를 쓰지 않습니다. */}
           <img src="/images/dance-pad.svg" alt="" className="size-full" draggable={false} />
           {PAD_LANES.map((pad, index) => (
@@ -523,7 +536,7 @@ function Memory({ run, act, seed }: Controls) {
   return (
     <div className="flex size-full flex-col items-center justify-center gap-3 p-3">
       <p className="font-bold">{run.value + 1}단계 · 기회 {MEMORY_LIVES - run.wrong}번 · {showing ? "잘 보세요!" : `${pattern.length}칸을 누르세요`}</p>
-      <div className="grid aspect-square w-full max-w-sm grid-cols-4 grid-rows-4 gap-2">
+      <div className="grid aspect-square w-[min(100%,80cqh)] max-w-sm grid-cols-4 grid-rows-4 gap-2">
         {Array.from({ length: MEMORY_GRID }, (_, cell) => (
           <button
             key={cell}
@@ -565,10 +578,10 @@ function UpDown({ run, act }: Controls) {
 }
 
 function Key({ onPress, children }: { onPress: () => void; children: React.ReactNode }) {
-  return <button onClick={onPress} className="rounded-xl bg-panel py-3 text-2xl font-bold">{children}</button>;
+  return <button onClick={onPress} className="rounded-xl bg-panel py-[min(2cqh,0.75rem)] text-2xl font-bold">{children}</button>;
 }
 
-function Quiz({ def, run, act, seed }: Controls) {
+function Quiz({ def, run, act, seed, avatar, avatarBase }: Controls) {
   const [locked, setLocked] = useState(false);
   const current = useMemo(() => question(def.id, seed, run.index), [def.id, seed, run.index]);
 
@@ -585,18 +598,7 @@ function Quiz({ def, run, act, seed }: Controls) {
   const counter = <p className="text-center text-sm text-mist">{run.value}{def.goal ? ` / ${def.goal}` : ""}{def.unit}{locked && <b className="ml-2 text-berry">잠깐 멈춤!</b>}</p>;
 
   if (def.id === "mole") {
-    return (
-      <div className="flex size-full flex-col items-center justify-center gap-3 p-3">
-        {counter}
-        <div className="grid aspect-square w-full max-w-sm grid-cols-3 grid-rows-3 gap-3">
-          {current.choices.map((_, hole) => (
-            <button key={hole} onPointerDown={() => answer(hole)} aria-label={`${hole + 1}번 구멍`} className={clsx("rounded-full text-4xl", hole === current.answer ? "bg-gold text-night" : "bg-panel")}>
-              {hole === current.answer && "●"}
-            </button>
-          ))}
-        </div>
-      </div>
-    );
+    return <MolePark avatar={avatar} avatarBase={avatarBase} score={run.value} target={current.answer} locked={locked} answer={answer} />;
   }
 
   if (def.id === "keys") {
@@ -604,7 +606,6 @@ function Quiz({ def, run, act, seed }: Controls) {
     return (
       <div className="flex size-full flex-col gap-2 p-3">
         <div className="flex items-center justify-center gap-4 rounded-xl bg-gradient-to-r from-indigo-950 via-blue-900 to-indigo-950 p-1">
-          <GameArt game={def} compact />
           {counter}
         </div>
         <div className="flex min-h-0 flex-1 flex-col-reverse gap-1">
@@ -617,8 +618,8 @@ function Quiz({ def, run, act, seed }: Controls) {
             );
           })}
         </div>
-        <div className="grid h-28 shrink-0 grid-cols-4 gap-1">
-          {[0, 1, 2, 3].map(lane => <button key={lane} onPointerDown={() => answer(lane)} aria-label={`${lane + 1}번 건반`} className="flex items-end justify-center rounded-b-xl rounded-t-sm border-b-8 border-slate-400 bg-snow pb-3 text-xl font-black text-indigo-950 active:translate-y-1 active:border-amber-500 active:bg-gold">{lane + 1}</button>)}
+        <div className="grid h-[min(7rem,26cqh)] shrink-0 grid-cols-4 gap-1 rounded-xl bg-indigo-950 p-1">
+          {[0, 1, 2, 3].map(lane => <button key={lane} onPointerDown={() => answer(lane)} aria-label={`${lane + 1}번 건반`} className="relative flex items-end justify-center rounded-b-xl rounded-t-sm border-b-8 border-slate-400 bg-linear-to-b from-slate-300 via-white to-slate-100 pb-2 text-xl font-black text-indigo-950 not-last:after:absolute not-last:after:top-0 not-last:after:-right-[17%] not-last:after:z-10 not-last:after:h-[53%] not-last:after:w-[30%] not-last:after:rounded-b-md not-last:after:bg-slate-900 not-last:after:shadow-md active:translate-y-1 active:border-amber-500 active:bg-gold">{lane + 1}</button>)}
         </div>
       </div>
     );
@@ -628,7 +629,7 @@ function Quiz({ def, run, act, seed }: Controls) {
     return (
       <div className="flex size-full flex-col items-center justify-center gap-3 p-3">
         {counter}
-        <div className="grid aspect-square w-full max-w-sm grid-cols-4 grid-rows-4 gap-2">
+        <div className="grid aspect-square w-[min(100%,80cqh)] max-w-sm grid-cols-4 grid-rows-4 gap-2">
           {current.choices.map((label, cell) => {
             const passed = Number(label) <= run.index;
             return (
@@ -647,11 +648,11 @@ function Quiz({ def, run, act, seed }: Controls) {
       {counter}
       <div className="flex flex-col items-center gap-2 text-center">
         {current.detail && <p className="text-3xl font-black text-gold">{current.detail}</p>}
-        <p className="text-6xl font-black" style={{ color: current.ink }}>{current.prompt}</p>
+        <p className="text-[min(14cqh,3.75rem)] font-black" style={{ color: current.ink }}>{current.prompt}</p>
       </div>
       <div className={clsx("grid gap-2", current.choices.length === 3 ? "grid-cols-3" : "grid-cols-2")}>
         {current.choices.map((label, choice) => (
-          <button key={choice} disabled={locked} onPointerDown={() => answer(choice)} className="rounded-xl bg-panel py-8 text-2xl font-bold active:bg-line disabled:opacity-40">
+          <button key={choice} disabled={locked} onPointerDown={() => answer(choice)} className="rounded-xl bg-panel py-[min(6cqh,2rem)] text-2xl font-bold active:bg-line disabled:opacity-40">
             {label}
           </button>
         ))}

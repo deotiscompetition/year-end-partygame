@@ -3,6 +3,7 @@
 import { useSearchParams } from "next/navigation";
 import { useState, useSyncExternalStore, type FormEvent } from "react";
 import { AvatarEditor } from "@/components/play/AvatarEditor";
+import { preload } from "react-dom";
 import { AvatarArt } from "@/components/AvatarArt";
 import { TagGame } from "@/components/TagGame";
 import { GamePad } from "@/components/play/GamePad";
@@ -208,11 +209,15 @@ function Phase({ stage, personal, live, offset, send, motionReady, onMotionReady
           <AvatarArt avatar={personal.avatar} base={personal.avatarBase} className="size-[min(72vw,40dvh)] max-w-72 max-h-72 drop-shadow-2xl" />
           <strong className="text-xl text-gold">{personal.nickname}</strong>
           <p className="text-mist">{stage.phase === "lobby" ? "곧 게임이 시작돼요." : "진행자가 게임을 고르고 있어요."}</p>
-          <p className="text-sm text-cyan-200">캐릭터 꾸미기에서 옷을 고르고 얼굴을 그려 보세요.</p>
+          <p className="text-sm text-cyan-200">옷과 모자를 고르고 손에 아이템을 들려 보세요.</p>
         </section>
       );
     case "rules":
       if (!def) return null;
+      if (def.id === "mole") {
+        preload("/mole.webp", { as: "image" });
+        preload("/mole-park.webp", { as: "image" });
+      }
       return (
         <section className="flex h-full flex-col items-center justify-center-safe gap-4 overflow-y-auto p-6 text-center">
           <GameArt game={def} />
@@ -231,6 +236,8 @@ function Phase({ stage, personal, live, offset, send, motionReady, onMotionReady
       if (!def || stage.startedAt === null) return null;
       return (
         <GamePad
+          avatar={personal.avatar}
+          avatarBase={personal.avatarBase}
           key={stage.startedAt}
           def={def}
           seed={stage.seed}
@@ -246,6 +253,7 @@ function Phase({ stage, personal, live, offset, send, motionReady, onMotionReady
     case "result":
       return (
         <section className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
+          <AvatarArt avatar={personal.avatar} base={personal.avatarBase} className="pop size-[min(32dvh,55vw)] drop-shadow-xl" />
           <p className="text-mist">{def?.name} 결과</p>
           {personal.rank !== null
             ? <p className="text-5xl font-black text-gold">{personal.rank}등 <span className="text-2xl text-mist">/ {personal.ranked}명</span></p>
@@ -257,6 +265,7 @@ function Phase({ stage, personal, live, offset, send, motionReady, onMotionReady
     case "final": {
       return (
         <section className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
+          <AvatarArt avatar={personal.avatar} base={personal.avatarBase} className="pop size-[min(32dvh,55vw)] drop-shadow-xl" />
           <h2 className="text-3xl font-black text-gold">수고하셨습니다!</h2>
           <p className="text-mist">행사장 화면에서 최종 순위를 확인하세요.</p>
           {stage.mode === "team" && <p className="text-xl">우리 조 총 {stage.teams.find(team => team.id === personal.teamId)?.score ?? 0}점</p>}

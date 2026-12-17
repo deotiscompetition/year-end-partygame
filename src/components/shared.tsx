@@ -41,15 +41,27 @@ const artPositions: Record<string, string> = {
   keys: "left top", rhythm: "right top", mole: "left bottom", race: "right bottom",
 };
 
+const atlas = [
+  "tap", "shake", "rub", "gauge",
+  "tilt", "typing", "reflex", "oddEven",
+  "leftRight", "stroop", "rps", "times",
+  "order", "memory", "updown",
+];
+
 export function GameArt({ game, compact = false, screen = false }: { game: GameDef; compact?: boolean; screen?: boolean }) {
   const position = artPositions[game.id];
-  if (!position && game.kind !== "tag") {
+  const tile = atlas.indexOf(game.id);
+  if (!position && tile < 0 && game.kind !== "tag") {
     return <GameIcon name={game.icon} className={compact ? "size-6 shrink-0 text-gold" : screen ? "size-48 text-gold" : "size-20 text-gold"} />;
   }
   const size = compact ? "w-14 shrink-0 rounded-lg" : screen ? "w-[36%] rounded-3xl" : "w-[min(65vw,33dvh)] rounded-2xl";
+  if (tile >= 0) return <span aria-hidden className={`block ${size}`} style={{
+    aspectRatio: "3/2", backgroundImage: "url(/game-atlas.webp)", backgroundSize: "400% 400%",
+    backgroundPosition: `${tile % 4 * 100 / 3}% ${Math.floor(tile / 4) * 100 / 3}%`,
+  }} />;
   return <span aria-hidden className={`block ${size}`} style={position
     ? { aspectRatio: "3/2", backgroundImage: "url(/game-art.png)", backgroundSize: "200% 200%", backgroundPosition: position }
-    : { aspectRatio: "2.3", backgroundImage: "url(/tag-party.png)", backgroundSize: "cover" }
+    : { aspectRatio: compact ? "3/2" : "2.3", backgroundImage: "url(/tag-party.png)", backgroundSize: "cover", backgroundPosition: "center" }
   } />;
 }
 
