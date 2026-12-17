@@ -1,3 +1,4 @@
+import catalog from "../src/content/games.json";
 import type { GameMode } from "../src/game/protocol";
 import { Registry } from "./registry";
 import { Room, type Env } from "./room";
@@ -40,7 +41,7 @@ async function samePassword(a: string, b: string): Promise<boolean> {
   return left.every((byte, i) => byte === right[i]);
 }
 
-type AdminBody = { password?: unknown; ticketCode?: unknown; title?: unknown; mode?: unknown };
+type AdminBody = { free?: unknown; password?: unknown; ticketCode?: unknown; title?: unknown; mode?: unknown };
 
 /** 관리자 요청 확인. 통과하면 본문을, 아니면 오류 응답을 돌려줍니다. */
 async function authorize(request: Request, env: Env): Promise<AdminBody | Response> {
@@ -58,6 +59,11 @@ const worker = {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname === "/api/ready") return json({ ok: true });
+    if (url.pathname === "/api/coffee" && request.method === "GET") {
+      const profile = catalog.site.coffeeProfile;
+      if (!/^[a-zA-Z0-9_-]{1,64}$/.test(profile)) return json({ error: "NOT_CONFIGURED" }, 404);
+      return Response.redirect(`https://buymeacoffee.com/${profile}`, 302);
+    }
     if (!allowedOrigin(request, env)) return json({ error: "FORBIDDEN" }, 403);
 
     if (url.pathname === "/api/dashboard" && request.method === "POST") {
@@ -93,7 +99,11 @@ const worker = {
       if (!auth) return json({ error: "BAD_MESSAGE" }, 400);
       const superAdmin = Boolean(env.ADMIN_PASSWORD && typeof auth.password === "string" && await samePassword(auth.password, env.ADMIN_PASSWORD));
       const ticketCode = typeof auth.ticketCode === "string" ? auth.ticketCode.toUpperCase().replace(/[^A-Z2-9]/g, "") : "";
-      if (!superAdmin && !ticketCode) {
+      const free = auth.free === true && auth.ticketCode === undefined && auth.password === undefined;
+      const agent = request.headers.get("User-Agent")?.trim();
+      if (free && !agent) return json({ error: "BAD_MESSAGE" }, 400);
+      const dailyHash = free ? await hashPass(`daily:${agent}`) : null;
+      if (!superAdmin && !ticketCode && !free) {
         if (!env.ADMIN_PASSWORD) return json({ error: "ADMIN_PASSWORD_NOT_SET" }, 503);
         return json({ error: "BAD_PASSWORD" }, 401);
       }
@@ -108,7 +118,18 @@ const worker = {
         if (passHash && !await registry.redeemPass(passHash, Date.now(), code)) return json({ error: "TICKET_INVALID" }, 403);
         const stub = env.ROOMS.get(env.ROOMS.idFromName(code));
         const query = new URLSearchParams({ code, title: title || DEFAULT_TITLE, mode });
-        const response = await stub.fetch(`https://room/init?${query}`, { method: "POST" });
+        if (free) query.set("free", "1");
+        if (dailyHash && !await registry.reserveDailyRoom(dailyHash, code))
+          return json({ error: "DAILY_LIMIT" }, 429);
+        let response: Response;
+        try {
+          response = await stub.fetch(`https://room/init?${query}`, { method: "POST" });
+        } catch {
+          if (dailyHash) await registry.releaseDailyRoom(dailyHash, code);
+          if (passHash) await registry.releasePass(passHash, code);
+          return json({ error: "NO_CODE" }, 503);
+        }
+        if (!response.ok && dailyHash) await registry.releaseDailyRoom(dailyHash, code);
         if (response.ok) return json({ code, ...(await response.json<{ adminToken: string; screenKey: string }>()) }, 201);
         if (passHash) await registry.releasePass(passHash, code);
         if (passHash) return json({ error: "NO_CODE" }, 503);

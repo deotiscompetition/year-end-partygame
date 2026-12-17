@@ -1,6 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { BLANK_AVATAR, DEFAULT_AVATAR_BASE, type AvatarBase } from "../src/game/avatar";
 import catalog from "../src/content/games.json";
+import { advanceTag, newTag, steerTag, syncTagPlayers, tagFrame, type TagState } from "../src/game/tag";
 import { applyInput, liveValue, newRun, rankPlayers, rankTeams, REFLEX_MAX_DELAY_MS, REFLEX_NO_RESPONSE_MS, valueLabel, type GameDef, type PlayerRank, type Run, type TeamRank } from "../src/game/engine";
 import {
   clientMessage, COUNTDOWN_MS, DEFAULT_BILLBOARD_LINES, DEFAULT_BILLBOARD_TICKER, displayName, MAX_ENTRY_ATTEMPTS, MAX_PLAYERS, rankByScore, TEAM_COLORS, withDuration,
@@ -21,9 +22,12 @@ export type Env = {
 };
 
 const games = catalog.games as GameDef[];
+const allowedInMode = (mode: GameMode, id: string) => mode === "solo" || id !== "tag";
+const gameIdsFor = (mode: GameMode) => games.map(game => game.id).filter(id => allowedInMode(mode, id));
 const DEFAULT_IDLE_MINUTES = 10;
 const DEFAULT_PLAYED_IDLE_MINUTES = 60;
 const STAGE_MS = 250;
+const TAG_FRAME_MS = 80;
 /** 폰은 큰 화면보다 드물게(1초) 받습니다. 참가자가 많아도 전송량이 폭증하지 않게 하는 핵심입니다. */
 const PLAYER_STAGE_EVERY = 4;
 const SAVE_MS = 2000;
@@ -60,6 +64,7 @@ type RoomState = {
   phaseEndsAt: number | null;
   startedAt: number | null;
   runs: Record<string, Run>;
+  tag?: TagState;
   teamRanking: TeamRank[];
   playerRanking: PlayerRank[];
   top: TopPlayer[];
@@ -74,6 +79,7 @@ const randomToken = () => [...crypto.getRandomValues(new Uint8Array(16))].map(b 
 export class Room extends DurableObject<Env> {
   private room: RoomState | null = null;
   private stageTimer: ReturnType<typeof setTimeout> | null = null;
+  private tagTimer: ReturnType<typeof setTimeout> | null = null;
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
   /** 게임 중 실시간 개인 순위. 화면 메시지를 만들 때 함께 계산해 폰에 등수를 보냅니다. */
   private liveRanking: PlayerRank[] = [];
@@ -93,6 +99,19 @@ export class Room extends DurableObject<Env> {
         players: stored.players.map(player => ({ ...player, score: player.score ?? 0 })),
         played: stored.played.map(entry => ({ ...entry, mvps: entry.mvps ?? [] })),
       } : null;
+      // 이전 버전에서 저장된 팀전 방도 진행 기록은 유지하고 술래잡기만 제외합니다.
+      if (this.room?.mode === "team") {
+        const room = this.room;
+        room.gameIds = room.gameIds.filter(id => allowedInMode(room.mode, id));
+        if (!room.gameIds.length) room.gameIds = gameIdsFor(room.mode);
+        delete room.durations.tag;
+        if (room.gameId === "tag" && ["rules", "countdown", "playing"].includes(room.phase)) this.openSelect();
+        else this.stopTag();
+      }
+      if (this.room?.tag) {
+        this.syncTag();
+        this.queueTag();
+      }
     });
   }
 
@@ -104,8 +123,10 @@ export class Room extends DurableObject<Env> {
       const screenKey = randomToken();
       const mode = url.searchParams.get("mode") === "solo" ? "solo" : "team";
       this.room = {
-        code: url.searchParams.get("code") ?? "", title: url.searchParams.get("title") ?? "", mode, screenTab: "progress", leaders: [], gameIds: games.map(game => game.id), durations: {}, rounds: [], createdAt: Date.now(),
-        adminToken, screenKey, entryCode: "", billboardLines: [...DEFAULT_BILLBOARD_LINES], billboardTicker: DEFAULT_BILLBOARD_TICKER, phase: "lobby", teams: [], players: [],
+        code: url.searchParams.get("code") ?? "", title: url.searchParams.get("title") ?? "", mode, screenTab: "progress", leaders: [], gameIds: gameIdsFor(mode), durations: {}, rounds: [], createdAt: Date.now(),
+        adminToken, screenKey, entryCode: "", billboardLines: url.searchParams.has("free")
+          ? ["함께 즐기는", url.searchParams.get("title") || catalog.site.name, "환영합니다"]
+          : [...DEFAULT_BILLBOARD_LINES], billboardTicker: DEFAULT_BILLBOARD_TICKER, phase: "lobby", teams: [], players: [],
         gameId: null, seed: 0, phaseEndsAt: null, startedAt: null, runs: {}, teamRanking: [], playerRanking: [], top: [], played: [],
         expiresAt: Date.now() + this.idleMs(),
       };
@@ -148,14 +169,17 @@ export class Room extends DurableObject<Env> {
       case "admin":
         if (message.token !== room.adminToken) return this.fail(socket, "BAD_TOKEN", "관리자 권한이 없습니다.");
         socket.serializeAttachment({ role: "admin" } satisfies Attachment);
+        if (attachment.role === "player") this.syncTag();
         this.send(socket, this.adminMessage());
         return this.send(socket, this.stageMessage());
       case "screen":
         if (message.key !== room.screenKey) return this.fail(socket, "BAD_TOKEN", "화면 주소가 올바르지 않습니다.");
         socket.serializeAttachment({ role: "screen" } satisfies Attachment);
+        if (attachment.role === "player") this.syncTag();
         this.send(socket, { t: "screenOk" });
         this.send(socket, { t: "plaza", players: room.players.map(player => this.plazaPlayer(player)) });
         this.send(socket, this.stageMessage());
+        this.sendTagSnapshot(socket);
         const scores = this.plazaScores();
         if (scores) this.send(socket, scores);
         return;
@@ -183,6 +207,12 @@ export class Room extends DurableObject<Env> {
         this.broadcastScreen({ t: "plazaPlayer", player: this.plazaPlayer(player) });
         return;
       }
+      case "tagMove":
+        if (attachment.role === "player" && attachment.playerId && room.mode === "solo" && room.tag && room.phase === "playing"
+          && room.phaseEndsAt !== null && Date.now() < room.phaseEndsAt) {
+          steerTag(room.tag, attachment.playerId, message.x, message.y);
+        }
+        return;
       case "input":
         if (attachment.role === "player" && attachment.playerId) this.input(attachment.playerId, message);
         return;
@@ -199,7 +229,10 @@ export class Room extends DurableObject<Env> {
 
   async webSocketClose(socket: WebSocket): Promise<void> {
     const { role } = socket.deserializeAttachment() as Attachment;
-    if (role === "player") this.queueStage();
+    if (role === "player") {
+      this.syncTag(socket);
+      this.queueStage();
+    }
   }
 
   async webSocketError(socket: WebSocket): Promise<void> {
@@ -215,6 +248,10 @@ export class Room extends DurableObject<Env> {
       if (room.phase === "countdown") this.beginPlaying(now);
       else if (room.phase === "playing") this.endGame();
       await this.commit();
+      if (room.tag) {
+        this.sendTagSnapshot();
+        this.queueTag();
+      }
     }
     await this.schedule();
   }
@@ -236,6 +273,7 @@ export class Room extends DurableObject<Env> {
     this.stageTimer = null;
     if (this.saveTimer) clearTimeout(this.saveTimer);
     this.saveTimer = null;
+    this.stopTag();
     this.room = null;
     await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.deleteAll();
@@ -324,9 +362,14 @@ export class Room extends DurableObject<Env> {
     }
     socket.serializeAttachment({ role: "player", playerId: player.id } satisfies Attachment);
     this.ensureRun(player.id);
+    const tag = this.room!.tag;
+    const joiningTag = tag && !tag.actors[player.id]?.online;
+    this.syncTag();
+    if (tag) steerTag(tag, player.id, 0, 0);
     const personal = this.personal(player, rankByScore(this.room!.players));
     this.send(socket, isNew ? { t: "joined", token: player.token, personal } : { t: "personal", personal });
     this.send(socket, this.stageMessage());
+    this.sendTagSnapshot(socket, joiningTag ? player : undefined);
     this.queueStage();
   }
 
@@ -338,7 +381,7 @@ export class Room extends DurableObject<Env> {
 
   private input(playerId: string, message: Extract<ClientMessage, { t: "input" }>): void {
     const room = this.room!;
-    if (room.phase !== "playing" || room.startedAt === null) return;
+    if (room.phase !== "playing" || room.startedAt === null || room.tag) return;
     const def = this.currentDef();
     if (!def || !room.runs[playerId]) return;
     const now = Date.now();
@@ -372,11 +415,10 @@ export class Room extends DurableObject<Env> {
     switch (message.t) {
       case "setup": {
         if (["countdown", "playing"].includes(room.phase)) return this.fail(socket, "BUSY", "게임이 끝난 뒤에 저장해 주세요.");
-        const gameIds = games.map(game => game.id).filter(id => message.gameIds.includes(id));
+        const gameIds = gameIdsFor(message.mode).filter(id => message.gameIds.includes(id));
         if (gameIds.length === 0) return this.fail(socket, "BAD_SETUP", "게임을 하나 이상 골라 주세요.");
         if (message.mode !== room.mode && room.players.length > 0) return this.fail(socket, "BAD_SETUP", "참가자가 입장한 뒤에는 조 대항전과 개인전을 바꿀 수 없어요.");
         if (message.mode === "team" && message.teams.length === 0) return this.fail(socket, "BAD_SETUP", "조를 하나 이상 입력해 주세요.");
-        room.mode = message.mode;
         const names = message.mode === "team" ? [...new Set(message.teams)] : [];
         const kept = new Map(room.teams.map(team => [team.name, team]));
         // 이미 조원이 있는 조는 지울 수 없습니다.
@@ -384,30 +426,31 @@ export class Room extends DurableObject<Env> {
         if (missing) return this.fail(socket, "TEAM_NOT_EMPTY", `${missing.name}에 조원이 있어 지울 수 없어요.`);
         const used = new Set(room.teams.filter(team => names.includes(team.name)).map(team => team.color));
         const free = TEAM_COLORS.filter(color => !used.has(color));
+        room.mode = message.mode;
         room.title = message.title;
         room.billboardLines = message.billboardLines;
         room.billboardTicker = message.billboardTicker;
         room.gameIds = gameIds;
         room.durations = message.durations;
+        if (room.mode === "team") delete room.durations.tag;
+        if (room.phase === "rules" && !this.canPlay(room.gameId)) this.openSelect();
         room.entryCode = message.entryCode;
         room.teams = names.map(name => kept.get(name) ?? { id: randomToken().slice(0, 10), name, color: free.shift() ?? TEAM_COLORS[0], score: 0 });
         break;
       }
       case "openSelect":
         if ((room.mode === "team" && room.teams.length === 0) || !["lobby", "result", "rules", "final"].includes(room.phase)) return;
-        room.phase = "select";
-        room.gameId = null;
-        this.clearRound();
+        this.openSelect();
         break;
       case "pick":
         // 같은 게임을 여러 번 해도 됩니다. 시작할 때마다 새 문제가 나옵니다.
-        if (!["select", "result"].includes(room.phase) || !room.gameIds.includes(message.gameId)) return;
+        if (!["select", "result"].includes(room.phase) || !this.canPlay(message.gameId)) return;
         room.phase = "rules";
         room.gameId = message.gameId;
         this.clearRound();
         break;
       case "start":
-        if (room.phase !== "rules") return;
+        if (room.phase !== "rules" || !this.canPlay(room.gameId)) return;
         room.phase = "countdown";
         room.screenTab = "progress";
         room.phaseEndsAt = Date.now() + COUNTDOWN_MS;
@@ -466,8 +509,23 @@ export class Room extends DurableObject<Env> {
     await this.schedule();
   }
 
+  private canPlay(id: string | null): boolean {
+    const room = this.room!;
+    return id !== null && allowedInMode(room.mode, id) && room.gameIds.includes(id);
+  }
+
+  private openSelect(): void {
+    const room = this.room!;
+    room.phase = "select";
+    room.gameId = null;
+    room.startedAt = null;
+    room.phaseEndsAt = null;
+    this.clearRound();
+  }
+
   private clearRound(): void {
     const room = this.room!;
+    this.stopTag();
     room.runs = {};
     room.teamRanking = [];
     room.playerRanking = [];
@@ -476,15 +534,95 @@ export class Room extends DurableObject<Env> {
 
   private beginPlaying(now: number): void {
     const room = this.room!;
-    const def = this.currentDef()!;
+    const def = this.currentDef();
+    if (!def || !this.canPlay(room.gameId)) return this.openSelect();
     room.phase = "playing";
     room.startedAt = now;
     // 순간 포착은 가장 늦게 바뀌는 사람도 반응할 시간을 보장합니다.
     room.phaseEndsAt = now + (def.kind === "reflex" ? REFLEX_MAX_DELAY_MS + REFLEX_NO_RESPONSE_MS : def.durationSec * 1000);
+    if (def.kind === "tag") {
+      room.tag = newTag(now);
+      this.syncTag();
+    }
+  }
+
+  /** 중도 입장·재접속 전에 직전 명단으로 경과 시간을 먼저 정산합니다. */
+  private syncTag(closing?: WebSocket): void {
+    const room = this.room;
+    if (!room?.tag || room.phaseEndsAt === null) return;
+    const now = Date.now();
+    advanceTag(room.tag, Math.min(now, room.phaseEndsAt), room.runs);
+    if (now >= room.phaseEndsAt) return;
+    const online = this.onlinePlayers(closing);
+    syncTagPlayers(room.tag, room.players.filter(player => online.has(player.id)), room.seed);
+  }
+
+  /** 시작·접속 때만 외형 전체를 보내고 기존 연결에는 새로 등장한 한 명만 추가합니다. */
+  private sendTagSnapshot(target?: WebSocket, joining?: PlayerState): void {
+    const room = this.room;
+    if (!room?.tag || room.startedAt === null) return;
+    const { tag, startedAt } = room;
+    const looks = Object.fromEntries(room.players
+      .filter(player => tag.actors[player.id]?.online)
+      .map(({ id, avatar, avatarBase }) => [id, { avatar: avatar ?? null, avatarBase: avatarBase ?? DEFAULT_AVATAR_BASE }]));
+    const message: ServerMessage = { t: "tagLooks", startedAt, looks };
+    if (target) this.send(target, message);
+    else this.broadcastTag(message);
+    if (joining && looks[joining.id]) {
+      this.broadcastTag({ t: "tagLooks", startedAt, looks: { [joining.id]: looks[joining.id] } }, target);
+    }
+    this.sendTag(target);
+  }
+
+  private sendTag(target?: WebSocket): void {
+    const room = this.room;
+    if (!room?.tag || room.startedAt === null) return;
+    const message: ServerMessage = { t: "tag", startedAt: room.startedAt, frame: tagFrame(room.tag) };
+    if (target) this.send(target, message);
+    else this.broadcastTag(message);
+  }
+
+  private broadcastTag(message: ServerMessage, except?: WebSocket): void {
+    const encoded = JSON.stringify(message);
+    for (const socket of this.ctx.getWebSockets()) {
+      if (socket === except) continue;
+      const { role } = socket.deserializeAttachment() as Attachment;
+      if (role === "screen" || role === "player") this.send(socket, encoded);
+    }
+  }
+
+  /** 이동 입력이 없어도 시뮬레이션을 계속하고 순위·저장은 방의 기존 주기를 따릅니다. */
+  private queueTag(): void {
+    if (this.tagTimer || !this.room?.tag) return;
+    this.tagTimer = setTimeout(() => {
+      this.tagTimer = null;
+      const room = this.room;
+      if (!room?.tag || room.phaseEndsAt === null) return;
+      const now = Date.now();
+      if (now >= room.phaseEndsAt) {
+        this.endGame();
+        void this.commit().then(() => this.schedule());
+        return;
+      }
+      advanceTag(room.tag, now, room.runs);
+      this.sendTag();
+      this.queueStage();
+      this.queueTag();
+    }, TAG_FRAME_MS);
+  }
+
+  private stopTag(): void {
+    if (this.tagTimer) clearTimeout(this.tagTimer);
+    this.tagTimer = null;
+    if (this.room) delete this.room.tag;
   }
 
   private endGame(): void {
     const room = this.room!;
+    if (room.tag && room.phaseEndsAt !== null) {
+      advanceTag(room.tag, Math.min(Date.now(), room.phaseEndsAt), room.runs);
+      this.stopTag();
+    }
     const def = this.currentDef()!;
     const teamByPlayer = new Map(room.players.map(player => [player.id, player.teamId]));
     room.playerRanking = rankPlayers(def, room.runs);
@@ -528,9 +666,10 @@ export class Room extends DurableObject<Env> {
     });
   }
 
-  private onlinePlayers(): Set<string> {
+  private onlinePlayers(closing?: WebSocket): Set<string> {
     const ids = new Set<string>();
     for (const socket of this.ctx.getWebSockets()) {
+      if (socket === closing) continue;
       const { playerId } = socket.deserializeAttachment() as Attachment;
       if (playerId) ids.add(playerId);
     }

@@ -3,7 +3,7 @@
 import { useSearchParams } from "next/navigation";
 import { useState, useSyncExternalStore, type FormEvent } from "react";
 import { RoundStats } from "@/components/admin/RoundStats";
-import { categoryLabel, ConnectionEnded, gameById, GameIcon, games, Notice, PHASE_LABELS, QrImage } from "@/components/shared";
+import { categoryLabel, ConnectionEnded, gameById, GameArt, games, Notice, PHASE_LABELS, QrImage } from "@/components/shared";
 import catalog from "@/content/games.json";
 import { MAX_DURATION_SEC, MIN_DURATION_SEC, type PlayerSummary, type ServerMessage, type StageView } from "@/game/protocol";
 import { loadAdmin } from "@/room/storage";
@@ -103,7 +103,8 @@ function AdminBody({ code, stage, info, offset, send, connected, error }: { code
           <CopyField value={`${origin}/screen/?room=${code}&key=${info.screenKey}&view=welcome`} />
           <h2 className="mb-2 mt-4 font-bold">게임 진행 화면 주소</h2>
           <CopyField value={`${origin}/screen/?room=${code}&key=${info.screenKey}`} />
-          <h2 className="mb-2 mt-4 font-bold">참가자 입장 QR</h2>
+          <h2 className="mb-2 mt-4 font-bold">참가자 초대 링크와 QR</h2>
+          <p className="mb-2 text-sm text-mist">설정을 저장한 뒤 아래 링크와 입장 코드를 참가자에게 보내세요.</p>
           <div className="flex items-center gap-3">
             <QrImage value={`${origin}/play/?room=${code}`} size={120} label="참가자 입장 QR" />
             <div className="min-w-0 flex-1"><CopyField value={`${origin}/play/?room=${code}`} /></div>
@@ -147,7 +148,9 @@ type Send = ReturnType<typeof useRoom>["send"];
 function SetupForm({ stage, entryCode, send }: { stage: StageView; entryCode: string; send: Send }) {
   const [title, setTitle] = useState(stage.title);
   const [mode, setMode] = useState(stage.mode);
-  const [gameIds, setGameIds] = useState(stage.gameIds);
+  const [selected, setGameIds] = useState(stage.gameIds);
+  const choices = games.filter(game => mode === "solo" || game.kind !== "tag");
+  const gameIds = selected.filter(id => choices.some(game => game.id === id));
   const [seconds, setSeconds] = useState<Record<string, string>>(() =>
     Object.fromEntries(games.map(game => [game.id, String(stage.durations[game.id] ?? game.durationSec)])));
   const [code, setCode] = useState(entryCode);
@@ -183,7 +186,7 @@ function SetupForm({ stage, entryCode, send }: { stage: StageView; entryCode: st
         <legend className="mb-1 text-mist">진행 방식{stage.playerCount > 0 && " (참가자가 입장해 바꿀 수 없어요)"}</legend>
         <div className="flex gap-4">
           <label className="flex items-center gap-2"><input type="radio" name="mode" checked={mode === "team"} onChange={() => setMode("team")} />조 대항전</label>
-          <label className="flex items-center gap-2"><input type="radio" name="mode" checked={mode === "solo"} onChange={() => setMode("solo")} />개인전 (조 없음)</label>
+          <label className="flex items-center gap-2"><input type="radio" name="mode" checked={mode === "solo"} onChange={() => { setMode("solo"); setGameIds(ids => ids.includes("tag") ? ids : [...ids, "tag"]); }} />개인전 (조 없음)</label>
         </div>
       </fieldset>
       <label className="flex flex-col gap-1 text-sm text-mist">
@@ -211,9 +214,9 @@ function SetupForm({ stage, entryCode, send }: { stage: StageView; entryCode: st
         <p className="text-xs text-mist">색상과 네온 디자인은 전광판 기준으로 고정됩니다.</p>
       </fieldset>
       <fieldset className="flex flex-col gap-1 text-sm">
-        <legend className="mb-1 text-mist">사용할 게임과 제한 시간(초, {MIN_DURATION_SEC}~{MAX_DURATION_SEC}) · {gameIds.length}/{games.length}개 선택</legend>
+        <legend className="mb-1 text-mist">사용할 게임과 제한 시간(초, {MIN_DURATION_SEC}~{MAX_DURATION_SEC}) · {gameIds.length}/{choices.length}개 선택</legend>
         <div className="grid gap-x-4 gap-y-1 sm:grid-cols-2">
-          {games.map(game => (
+          {choices.map(game => (
             <div key={game.id} className="flex items-center gap-2">
               <label className="flex flex-1 items-center gap-2">
                 <input
@@ -252,7 +255,7 @@ function SetupForm({ stage, entryCode, send }: { stage: StageView; entryCode: st
 function Controls({ stage, offset, send }: { stage: StageView; offset: number; send: Send }) {
   const now = useNow();
   const def = gameById(stage.gameId);
-  const available = games.filter(game => stage.gameIds.includes(game.id));
+  const available = games.filter(game => (stage.mode === "solo" || game.kind !== "tag") && stage.gameIds.includes(game.id));
   return (
     <section className={panel}>
       {stage.phase === "lobby" && (
@@ -272,7 +275,7 @@ function Controls({ stage, offset, send }: { stage: StageView; offset: number; s
               const count = stage.played.filter(entry => entry.gameId === game.id).length;
               return (
                 <button key={game.id} onClick={() => send({ t: "pick", gameId: game.id })} className="flex items-center gap-2 rounded-lg border border-line p-2 text-left text-sm hover:border-gold">
-                  <GameIcon name={game.icon} className="size-5 shrink-0 text-gold" />
+                  <GameArt game={game} compact />
                   <span className="min-w-0"><span className="block font-bold">{game.name}</span><span className="text-xs text-mist">{categoryLabel(game.category)}{count > 0 && ` · ${count}회 진행`}</span></span>
                 </button>
               );

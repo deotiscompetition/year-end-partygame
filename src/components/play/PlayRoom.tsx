@@ -3,8 +3,10 @@
 import { useSearchParams } from "next/navigation";
 import { useState, useSyncExternalStore, type FormEvent } from "react";
 import { AvatarEditor } from "@/components/play/AvatarEditor";
+import { AvatarArt } from "@/components/AvatarArt";
+import { TagGame } from "@/components/TagGame";
 import { GamePad } from "@/components/play/GamePad";
-import { ConnectionEnded, GameIcon, Notice, stageGame } from "@/components/shared";
+import { ConnectionEnded, GameArt, Notice, stageGame } from "@/components/shared";
 import catalog from "@/content/games.json";
 import type { GameMode, Personal, ServerMessage, StageView, TeamInfo } from "@/game/protocol";
 
@@ -73,7 +75,7 @@ export function PlayRoom() {
     }
   }
 
-  const { connected, stage, offset, send, ended, reconnect } = useRoom({
+  const { connected, stage, tag, tagLooks, offset, send, ended, reconnect } = useRoom({
     code,
     hello: () => (activeToken ? { t: "resume", token: activeToken } : null),
     onMessage: handle,
@@ -115,7 +117,7 @@ export function PlayRoom() {
         <span className="truncate font-bold">{personal.nickname}{stage.mode === "team" && ` · ${stage.teams.find(team => team.id === personal.teamId)?.name}`}</span>
         {canEditAvatar && !editingAvatar && (
           <button type="button" className="ml-auto shrink-0 rounded-lg border border-gold/60 px-3 py-2 font-bold text-gold"
-            onClick={() => setEditingAvatar(true)}>캐릭터 그리기</button>
+            onClick={() => setEditingAvatar(true)}>캐릭터 꾸미기</button>
         )}
         {!connected && <span className="shrink-0 text-berry">다시 연결 중…</span>}
       </header>
@@ -128,6 +130,8 @@ export function PlayRoom() {
           </div>
         )}
         {(!editingAvatar || !canEditAvatar) && (
+          stage.phase === "playing" && stageGame(stage)?.kind === "tag" ?
+            <TagGame looks={tagLooks} frame={tag} playerId={personal.playerId} send={send} end={stage.phaseEndsAt} offset={offset} /> :
           <Phase stage={stage} personal={personal} live={live?.startedAt === stage.startedAt ? live : null} offset={offset} send={send} motionReady={motionReady} onMotionReady={() => setMotionReady(true)} />
         )}
       </div>
@@ -198,12 +202,20 @@ function Phase({ stage, personal, live, offset, send, motionReady, onMotionReady
   switch (stage.phase) {
     case "lobby":
     case "select":
-      return <Waiting title="입장 완료!" detail={stage.phase === "lobby" ? "곧 게임이 시작돼요." : "진행자가 게임을 고르고 있어요."} />;
+      return (
+        <section className="flex h-full flex-col items-center justify-center gap-3 bg-[radial-gradient(ellipse_at_center,#382779,transparent_70%)] text-center">
+          <h2 className="text-2xl font-black">입장 완료!</h2>
+          <AvatarArt avatar={personal.avatar} base={personal.avatarBase} className="size-[min(72vw,40dvh)] max-w-72 max-h-72 drop-shadow-2xl" />
+          <strong className="text-xl text-gold">{personal.nickname}</strong>
+          <p className="text-mist">{stage.phase === "lobby" ? "곧 게임이 시작돼요." : "진행자가 게임을 고르고 있어요."}</p>
+          <p className="text-sm text-cyan-200">캐릭터 꾸미기에서 옷을 고르고 얼굴을 그려 보세요.</p>
+        </section>
+      );
     case "rules":
       if (!def) return null;
       return (
-        <section className="flex h-full flex-col items-center justify-center gap-4 p-6 text-center">
-          <GameIcon name={def.icon} className="size-20 text-gold" />
+        <section className="flex h-full flex-col items-center justify-center-safe gap-4 overflow-y-auto p-6 text-center">
+          <GameArt game={def} />
           <h2 className="text-3xl font-black">{def.name}</h2>
           <ol className="flex flex-col gap-2 text-mist">{def.rules.map(rule => <li key={rule}>{rule}</li>)}</ol>
           {(def.input === "shake" || def.input === "tilt") && <MotionPermission sensor={def.input === "tilt" ? "orientation" : "motion"} ready={motionReady} onReady={onMotionReady} />}
@@ -253,15 +265,6 @@ function Phase({ stage, personal, live, offset, send, motionReady, onMotionReady
       );
     }
   }
-}
-
-function Waiting({ title, detail }: { title: string; detail: string }) {
-  return (
-    <section className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center">
-      <h2 className="text-3xl font-black">{title}</h2>
-      <p className="text-mist">{detail}</p>
-    </section>
-  );
 }
 
 type PermissionEvent = { requestPermission?: () => Promise<"granted" | "denied"> };

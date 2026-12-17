@@ -14,7 +14,8 @@ const solo = options.mode === "solo";
 const teamCount = solo ? 0 : Number(options.teams ?? 5);
 const catalog = JSON.parse(readFileSync(new URL("../src/content/games.json", import.meta.url), "utf8"));
 const wanted = options.games?.split(",");
-const games = catalog.games.filter(game => !wanted || wanted.includes(game.id));
+const games = catalog.games.filter(game => (solo || game.kind !== "tag") && (!wanted || wanted.includes(game.id)));
+if (!games.length) throw new Error("선택 가능한 게임이 없습니다. 술래잡기는 --mode=solo 전용입니다.");
 const wsUrl = code => `${base.replace(/^http/, "ws")}/api/rooms/${code}/ws`;
 
 function connect(code, onMessage) {
@@ -117,6 +118,8 @@ assert(probeMessages.at(-1)?.t === "entered" && probeMessages.at(-1).teams.lengt
 probe.close();
 
 const plaza = new Map();
+let tagSnapshot = null;
+let costumes = null;
 let plazaScores = null;
 const onScreenMessage = message => {
   if (message.t === "plaza") {
@@ -124,6 +127,8 @@ const onScreenMessage = message => {
     for (const player of message.players) plaza.set(player.id, player);
   }
   if (message.t === "plazaPlayer") plaza.set(message.player.id, message.player);
+  if (message.t === "tagLooks") costumes = message;
+  if (message.t === "tag") tagSnapshot = message;
   if (message.t === "plazaScores") plazaScores = message;
   if (message.t === "plazaRemove") plaza.delete(message.playerId);
   notify();
@@ -168,7 +173,7 @@ assert([...plaza.values()].every(player => player.avatar === null && player.avat
 const avatar = "1" + BLANK_AVATAR.slice(1);
 const updatedAvatar = "2" + BLANK_AVATAR.slice(1);
 const returningId = returning.personal.playerId;
-for (const [drawing, avatarBase] of [[avatar, "male"], [updatedAvatar, "female"], [null, "female"], [updatedAvatar, "female"]]) {
+for (const [drawing, avatarBase] of [[avatar, "male"], [updatedAvatar, "female"], [null, "female"], [updatedAvatar, "cat"], [avatar, "bear"], [avatar, "bunny"], [updatedAvatar, "dino"]]) {
   send(returning.socket, { t: "avatar", avatar: drawing, avatarBase });
   await until(() => returning.personal.avatar === drawing && returning.personal.avatarBase === avatarBase
     && plaza.get(returningId)?.avatar === drawing && plaza.get(returningId)?.avatarBase === avatarBase, "캐릭터 저장 및 전광판 반영", 8000);
@@ -178,7 +183,7 @@ plaza.clear();
 screen = await connect(code, onScreenMessage);
 send(screen, { t: "screen", key: screenKey });
 await until(() => plaza.size === playerCount && plaza.get(returningId)?.avatar === updatedAvatar
-  && plaza.get(returningId)?.avatarBase === "female", "전광판 재연결 후 캐릭터 표시", 8000);
+  && plaza.get(returningId)?.avatarBase === "dino", "전광판 재연결 후 캐릭터 표시", 8000);
 returning.personal = null;
 returning.socket.close();
 await sleep(200);
@@ -189,7 +194,7 @@ returning.socket = await connect(code, message => {
 });
 send(returning.socket, { t: "resume", token: returning.token });
 await until(() => returning.personal && stage.playerCount === playerCount, "재접속");
-assert(returning.personal.avatar === updatedAvatar && returning.personal.avatarBase === "female", "캐릭터 그림 또는 실루엣이 재접속 후 유지되지 않음");
+assert(returning.personal.avatar === updatedAvatar && returning.personal.avatarBase === "dino", "캐릭터 그림 또는 실루엣이 재접속 후 유지되지 않음");
 console.log("통과: 광장 전원 표시·캐릭터 저장/수정/초기화·폰/전광판 재접속");
 
 const now = () => Date.now() + clock.offset;
@@ -205,6 +210,9 @@ function playBot(bot, def, seed, startedAt, endsAt) {
   const step = setInterval(() => {
     if (now() >= endsAt) return;
     switch (def.kind) {
+      case "tag":
+        send(bot.socket, { t: "tagMove", x: Math.cos(bot.i), y: Math.sin(bot.i) });
+        break;
       case "counter": push({ type: "count", n: 1 }); break;
       case "race": foot = foot === "L" ? "R" : "L"; push({ type: "foot", foot }); break;
       case "gauge": push({ type: "gauge", ms: 100 * skill }); break;
@@ -262,6 +270,13 @@ for (const def of sequence) {
   const stoppers = bots.map(bot => playBot(bot, def, stage.seed, stage.startedAt, stage.phaseEndsAt));
   const startedAt = stage.startedAt;
   await until(() => plazaScores?.startedAt === startedAt && plazaScores.scores.length === playerCount, "전광판 개인 점수 목록", 5000);
+  if (def.kind === "tag") {
+    await until(() => tagSnapshot?.startedAt === startedAt && tagSnapshot.frame.players.some(p => p.score > 0), "술래잡기 전광판");
+    assert(costumes?.startedAt === startedAt && costumes.looks[returningId]?.avatar === updatedAvatar && costumes.looks[returningId]?.avatarBase === "dino", "술래잡기 옷과 얼굴 전달");
+    const actors = tagSnapshot.frame.players;
+    assert(actors.filter(p => p.it).length === 1 && actors.length === Math.max(2, playerCount), "술래 또는 참가자 수");
+    assert(actors.every(p => Math.abs(p.x) <= 10 && Math.abs(p.y) <= 10 && !p.name.includes("이름")), "위치 또는 실명 노출");
+  }
   if (def.kind === "tap") {
     await until(() => (
       plazaScores?.startedAt === startedAt && plazaScores.scores.some(([id, label]) => id === returningId && /^[1-9]/.test(label))

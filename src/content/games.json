@@ -3,22 +3,26 @@
     "name": "연말 대항전",
     "tagline": "휴대폰 하나로 모두가 함께 즐기는 실시간 파티 게임",
     "description": "연말 대항전은 행사 참가자가 각자 휴대폰으로 접속해 동시에 게임을 즐기는 웹 게임입니다. 운영자는 조 대항전이나 개인전을 선택하고, 참가자는 QR 코드로 입장합니다. 별도 앱 설치 없이 브라우저에서 바로 시작할 수 있습니다.",
+    "freeInfo": "브라우저 정보(User-Agent)가 같으면 하루에 방 1개를 만들 수 있어요. 한국 시간 자정에 초기화됩니다. 방을 만든 뒤 초대 링크와 입장 코드를 공유하세요.",
+    "coffeeProfile": "",
+    "coffeeLabel": "개발자에게 커피 한 잔 후원하기",
     "contactEmail": "devmrbangid@gmail.com",
     "features": [
       { "title": "모두가 함께 참여", "description": "참가자마다 자기 휴대폰을 게임 패드처럼 사용해 같은 라운드에서 겨룹니다." },
       { "title": "조 대항전과 개인전", "description": "행사에 맞춰 팀 점수 경쟁이나 개인 순위 중심으로 진행 방식을 고를 수 있습니다." },
       { "title": "큰 화면에서 실시간 확인", "description": "참가자 캐릭터와 게임 점수, 순위가 행사장 전광판에 실시간으로 표시됩니다." },
-      { "title": "다양한 미니게임", "description": "순발력, 퀴즈, 기억력, 리듬 등 여러 방식의 게임을 한 페이지에서 즐깁니다." }
+      { "title": "다양한 미니게임", "description": "개인전 전용 3D 술래잡기, 순발력, 퀴즈, 기억력, 리듬 등 여러 방식의 게임을 한 페이지에서 즐깁니다." }
     ],
     "steps": [
-      { "title": "운영자가 방을 준비해요", "description": "관리자 페이지에서 방을 만들고 조 대항전 또는 개인전을 설정합니다. 일반 운영자는 발급받은 1일 이용권으로 방을 만들 수 있습니다." },
-      { "title": "전광판 QR로 입장해요", "description": "행사장 화면의 QR을 찍고 입장 코드를 입력해 이름과 닉네임을 등록합니다." },
-      { "title": "캐릭터를 꾸미고 게임해요", "description": "내 캐릭터를 그리고, 진행자가 고른 게임을 휴대폰으로 플레이합니다." },
+      { "title": "운영자가 방을 준비해요", "description": "같은 브라우저 정보로 하루 한 번 무료로 방을 열고 조 대항전 또는 개인전을 선택하세요." },
+      { "title": "초대 링크나 QR로 입장해요", "description": "초대 링크를 열거나 전광판 QR을 찍고 입장 코드를 입력해 이름과 닉네임을 등록합니다." },
+      { "title": "캐릭터를 꾸미고 게임해요", "description": "동물 옷을 고르고 얼굴을 직접 그린 뒤, 진행자가 고른 게임을 휴대폰으로 플레이합니다." },
       { "title": "점수와 순위를 함께 봐요", "description": "전광판에서 광장에 모인 캐릭터와 실시간 점수, 라운드 결과를 확인합니다." }
     ],
     "defaultTeams": ["1조", "2조", "3조", "4조", "5조"]
   },
   "games": [
+    { "id": "tag", "kind": "tag", "category": "speed", "name": "3D 술래잡기", "icon": "Footprints", "durationSec": 30, "summary": "술래에게 잡히지 않고 가장 오래 도망쳐 보세요.", "rules": ["화면을 드래그하거나 방향키로 움직여요", "술래가 다른 사람에게 닿으면 술래가 바뀌어요", "제한 시간 동안 술래가 아니었던 시간이 길수록 높은 점수를 받아요"], "unit": "초", "music": { "src": "/audio/groove.mp3" } },
     { "id": "tap", "kind": "counter", "input": "tap", "category": "speed", "name": "광클 대결", "icon": "Pointer", "durationSec": 15, "summary": "버튼을 가장 많이 누른 사람이 이겨요.", "rules": ["화면의 큰 버튼을 계속 누르세요", "여러 손가락을 써도 좋아요", "끝날 때 가장 많이 누른 사람이 1등!"], "unit": "회", "music": { "src": "/audio/tap.mp3" } },
     { "id": "shake", "kind": "counter", "input": "shake", "category": "speed", "name": "흔들기", "icon": "Vibrate", "durationSec": 15, "summary": "폰을 힘껏 흔드세요. 손에서 놓치지 않게 조심!", "rules": ["시작 전에 동작 센서를 허용하세요", "폰을 꼭 쥐고 위아래로 흔드세요", "가장 많이 흔든 사람이 1등!"], "unit": "회", "music": { "src": "/audio/groove.mp3" } },
     { "id": "rub", "kind": "counter", "input": "rub", "category": "speed", "name": "문지르기", "icon": "MoveHorizontal", "durationSec": 15, "summary": "화면을 좌우로 빠르게 문질러요.", "rules": ["손가락을 화면에 대고 좌우로 움직이세요", "방향을 바꿀 때마다 1회입니다", "가장 많이 문지른 사람이 1등!"], "unit": "회", "music": { "src": "/audio/groove.mp3" } },

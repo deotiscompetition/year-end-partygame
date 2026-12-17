@@ -1,5 +1,7 @@
 "use client";
 
+import { GameArt } from "@/components/shared";
+
 import clsx from "clsx";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
@@ -601,7 +603,10 @@ function Quiz({ def, run, act, seed }: Controls) {
     const upcoming = Array.from({ length: 5 }, (_, i) => run.index + i).filter(index => !def.goal || index < def.goal);
     return (
       <div className="flex size-full flex-col gap-2 p-3">
-        {counter}
+        <div className="flex items-center justify-center gap-4 rounded-xl bg-gradient-to-r from-indigo-950 via-blue-900 to-indigo-950 p-1">
+          <GameArt game={def} compact />
+          {counter}
+        </div>
         <div className="flex min-h-0 flex-1 flex-col-reverse gap-1">
           {upcoming.map(index => {
             const lane = question(def.id, seed, index).answer;
@@ -613,7 +618,7 @@ function Quiz({ def, run, act, seed }: Controls) {
           })}
         </div>
         <div className="grid h-28 shrink-0 grid-cols-4 gap-1">
-          {[0, 1, 2, 3].map(lane => <button key={lane} onPointerDown={() => answer(lane)} aria-label={`${lane + 1}번 건반`} className="rounded-xl bg-snow active:bg-gold" />)}
+          {[0, 1, 2, 3].map(lane => <button key={lane} onPointerDown={() => answer(lane)} aria-label={`${lane + 1}번 건반`} className="flex items-end justify-center rounded-b-xl rounded-t-sm border-b-8 border-slate-400 bg-snow pb-3 text-xl font-black text-indigo-950 active:translate-y-1 active:border-amber-500 active:bg-gold">{lane + 1}</button>)}
         </div>
       </div>
     );

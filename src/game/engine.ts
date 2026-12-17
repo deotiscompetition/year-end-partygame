@@ -1,6 +1,6 @@
 // 서버(Worker)와 폰이 함께 쓰는 순수 게임 규칙입니다. 같은 입력이면 양쪽 결과가 항상 같아야 합니다.
 
-export type GameKind = "counter" | "quiz" | "race" | "gauge" | "reflex" | "memory" | "updown" | "typing" | "rhythm";
+export type GameKind = "counter" | "quiz" | "race" | "gauge" | "reflex" | "memory" | "updown" | "typing" | "rhythm" | "tag";
 
 export type GameDef = {
   id: string;
@@ -340,6 +340,7 @@ export function rankTeams(players: PlayerRank[], teamOf: (playerId: string) => s
 export function valueLabel(def: GameDef, run: Run): string {
   if (run.out) return def.kind === "memory" ? `${run.value}${def.unit} (탈락)` : "실격";
   if (def.kind === "gauge") return `${(run.value / 1000).toFixed(1)}초`;
+  if (def.kind === "tag") return `${run.value.toFixed(1)}초`;
   if (def.kind === "reflex") return run.finishedAt === null ? "대기" : `${run.value}ms`;
   if (def.kind === "updown") return run.finishedAt === null ? `${run.value}회 시도` : `${run.value}회 만에 정답`;
   return `${run.value}${def.unit}`;
@@ -360,6 +361,7 @@ export function averageLabel(def: GameDef, average: number): string {
 
 /** 조 진행 막대 길이(0~1). 정해진 목표가 없으면 현재 1등 조 기준입니다. */
 export function barLength(def: GameDef, average: number, best: number): number {
+  if (def.kind === "tag") return Math.min(1, average / def.durationSec);
   if (def.kind === "race") return average / RACE_METERS;
   if (def.kind === "updown" || def.kind === "reflex") return average;
   if (def.goal) return Math.min(1, average / def.goal);

@@ -18,6 +18,37 @@ export type PublicRoomPass = Omit<RoomPass, "codeHash">;
 
 /** 대시보드용 방 목록. 계정 전체에 하나만 있고, 각 방이 상태가 바뀔 때 알려 줍니다. */
 export class Registry extends DurableObject {
+  /** 한국 시간 자정마다 갱신. 동시 요청도 하나만 승인합니다. */
+  async reserveDailyRoom(hash: string, code: string): Promise<boolean> {
+    const day = 86_400_000;
+    const offset = 9 * 3_600_000;
+    const today = Math.floor((Date.now() + offset) / day);
+    const key = `daily:${today}:${hash}`;
+    return this.ctx.storage.transaction(async tx => {
+      if (await tx.get(key)) return false;
+      await tx.put(key, code);
+      if (await tx.getAlarm() === null) await tx.setAlarm((today + 1) * day - offset);
+      return true;
+    });
+  }
+
+  async releaseDailyRoom(hash: string, code: string): Promise<void> {
+    const today = Math.floor((Date.now() + 32_400_000) / 86_400_000);
+    const key = `daily:${today}:${hash}`;
+    await this.ctx.storage.transaction(async tx => {
+      if (await tx.get(key) === code) await tx.delete(key);
+    });
+  }
+
+  async alarm(): Promise<void> {
+    const today = Math.floor((Date.now() + 32_400_000) / 86_400_000);
+    const expired = await this.ctx.storage.list({ prefix: "daily:", end: `daily:${today}:`, limit: 128 });
+    if (expired.size) await this.ctx.storage.delete([...expired.keys()]);
+    if (expired.size === 128) await this.ctx.storage.setAlarm(Date.now() + 1000);
+    else if ((await this.ctx.storage.list({ prefix: "daily:", limit: 1 })).size)
+      await this.ctx.storage.setAlarm((today + 1) * 86_400_000 - 32_400_000);
+  }
+
   async upsert(entry: RoomEntry): Promise<void> {
     await this.ctx.storage.put(PREFIX + entry.code, entry);
   }
