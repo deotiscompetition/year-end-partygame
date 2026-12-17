@@ -1,6 +1,7 @@
 // 참가자 봇 시뮬레이터: 방을 만들고 N명을 입장시킨 뒤 전체 게임을 차례로 끝까지 진행해 점수를 검증합니다.
 // 사용: pnpm simulate --players=40 --teams=5 --url=http://127.0.0.1:8797 --password=local-admin [--games=tap,race]
-import { BLANK_AVATAR } from "../src/game/avatar.ts";
+import { BLANK_AVATAR, decodeStyle, encodeStyle, outfitKey, styleColor, OUTFITS } from "../src/game/avatar.ts";
+import { deepStrictEqual } from "node:assert";
 import { readFileSync } from "node:fs";
 import { memoryPattern, question, reflexDelay, RHYTHM_LANES, rhythmChart, secretNumber, typingSentences } from "../src/game/engine.ts";
 
@@ -173,29 +174,51 @@ assert([...plaza.values()].every(player => player.avatar === null && player.avat
 const avatar = "1" + BLANK_AVATAR.slice(1);
 const updatedAvatar = "2" + BLANK_AVATAR.slice(1);
 const returningId = returning.personal.playerId;
-for (const [drawing, avatarBase] of [[avatar, "male"], [updatedAvatar, "female"], [null, "female"], [updatedAvatar, "cat"], [avatar, "bear"], [avatar, "bunny"], [updatedAvatar, "dino"]]) {
+for (const base of ["male", "female", ...Object.keys(OUTFITS)]) {
+  const suit = base === "male" ? "cat" : base === "female" ? "bunny" : base;
+  const style = decodeStyle(base);
+  deepStrictEqual(style, { suit, clothes: "basic", hat: "none", color: "default", item: "none" });
+  assert(encodeStyle(style) === suit && styleColor(style) === OUTFITS[suit].color, "기존 캐릭터 호환 실패");
+}
+const costume = { suit: "dino", clothes: "overalls", hat: "crown", color: "purple", item: "icecream" };
+const savedBase = encodeStyle(costume);
+deepStrictEqual(decodeStyle(savedBase), costume);
+assert(outfitKey(savedBase) === costume.suit && /^#[0-9a-f]{6}$/i.test(styleColor(costume)), "꾸미기 동물 또는 색상 오류");
+for (const [drawing, avatarBase] of [
+  [avatar, "male"], [updatedAvatar, "female"], [null, "female"], [updatedAvatar, "cat"], [avatar, "bear"],
+  [avatar, "bunny"], [updatedAvatar, "dino"], [null, savedBase], [updatedAvatar, savedBase],
+]) {
   send(returning.socket, { t: "avatar", avatar: drawing, avatarBase });
   await until(() => returning.personal.avatar === drawing && returning.personal.avatarBase === avatarBase
     && plaza.get(returningId)?.avatar === drawing && plaza.get(returningId)?.avatarBase === avatarBase, "캐릭터 저장 및 전광판 반영", 8000);
 }
+// 잘못된 조합은 서버가 거부하고, 직전에 저장한 그림과 꾸미기는 유지해야 합니다.
+for (const avatarBase of ["dino:overalls:crown:purple", "dino:tee:cap:unknown:flower", savedBase + ":extra", { ...costume }]) {
+  returning.error = null;
+  send(returning.socket, { t: "avatar", avatar: null, avatarBase });
+  await until(() => returning.error?.code === "BAD_MESSAGE", "잘못된 꾸미기 거부", 4000);
+}
+returning.error = null;
 screen.close();
 plaza.clear();
 screen = await connect(code, onScreenMessage);
 send(screen, { t: "screen", key: screenKey });
 await until(() => plaza.size === playerCount && plaza.get(returningId)?.avatar === updatedAvatar
-  && plaza.get(returningId)?.avatarBase === "dino", "전광판 재연결 후 캐릭터 표시", 8000);
+  && plaza.get(returningId)?.avatarBase === savedBase, "전광판 재연결 후 캐릭터 표시", 8000);
 returning.personal = null;
 returning.socket.close();
 await sleep(200);
 returning.socket = await connect(code, message => {
   if (message.t === "personal") returning.personal = message.personal;
   if (message.t === "stage") returning.stage = message.stage;
+  if (message.t === "tagLooks") returning.costumes = message;
   notify();
 });
 send(returning.socket, { t: "resume", token: returning.token });
 await until(() => returning.personal && stage.playerCount === playerCount, "재접속");
-assert(returning.personal.avatar === updatedAvatar && returning.personal.avatarBase === "dino", "캐릭터 그림 또는 실루엣이 재접속 후 유지되지 않음");
-console.log("통과: 광장 전원 표시·캐릭터 저장/수정/초기화·폰/전광판 재접속");
+assert(returning.personal.avatar === updatedAvatar && returning.personal.avatarBase === savedBase, "재접속 후 그림·꾸미기 유실");
+deepStrictEqual(decodeStyle(returning.personal.avatarBase), costume);
+console.log("광장 표시·기존 캐릭터 호환·꾸미기 저장과 검증·폰과 전광판 재접속 통과");
 
 const now = () => Date.now() + clock.offset;
 // 봇 하나의 게임 행동. skill이 낮을수록 느립니다. 실제 폰처럼 0.5초마다 묶어 보냅니다.
@@ -272,7 +295,10 @@ for (const def of sequence) {
   await until(() => plazaScores?.startedAt === startedAt && plazaScores.scores.length === playerCount, "전광판 개인 점수 목록", 5000);
   if (def.kind === "tag") {
     await until(() => tagSnapshot?.startedAt === startedAt && tagSnapshot.frame.players.some(p => p.score > 0), "술래잡기 전광판");
-    assert(costumes?.startedAt === startedAt && costumes.looks[returningId]?.avatar === updatedAvatar && costumes.looks[returningId]?.avatarBase === "dino", "술래잡기 옷과 얼굴 전달");
+    await until(() => costumes?.startedAt === startedAt && returning.costumes?.startedAt === startedAt, "전광판과 폰에 술래잡기 외형 전달", 5000);
+    for (const snapshot of [costumes, returning.costumes]) {
+      deepStrictEqual(snapshot.looks[returningId], { avatar: updatedAvatar, avatarBase: savedBase });
+    }
     const actors = tagSnapshot.frame.players;
     assert(actors.filter(p => p.it).length === 1 && actors.length === Math.max(2, playerCount), "술래 또는 참가자 수");
     assert(actors.every(p => Math.abs(p.x) <= 10 && Math.abs(p.y) <= 10 && !p.name.includes("이름")), "위치 또는 실명 노출");

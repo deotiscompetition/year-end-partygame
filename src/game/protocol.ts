@@ -1,6 +1,6 @@
 // 관리자·행사장 화면·참가자 폰과 Durable Object가 주고받는 메시지 형식입니다.
 import { z } from "zod";
-import { AVATAR_CELLS, AVATAR_PALETTE, type AvatarBase } from "./avatar";
+import { AVATAR_CELLS, AVATAR_PALETTE, isAvatarBase, type AvatarBase } from "./avatar";
 import { RHYTHM_LANES, type GameDef, type Run, type TeamRank } from "./engine";
 import type { TagFrame } from "./tag";
 
@@ -139,7 +139,7 @@ export const clientMessage = z.discriminatedUnion("t", [
   z.strictObject({ t: z.literal("join"), entryCode: text(20), teamId: z.string().max(32), name: text(20), nickname: text(12) }),
   z.strictObject({ t: z.literal("resume"), token: z.string().min(1).max(64) }),
   z.strictObject({ t: z.literal("tagMove"), x: z.number().min(-1).max(1), y: z.number().min(-1).max(1) }),
-  z.strictObject({ t: z.literal("avatar"), avatar: z.string().length(AVATAR_CELLS).regex(new RegExp("^[0-" + AVATAR_PALETTE.length + "]+$")).nullable(), avatarBase: z.enum(["male", "female", "cat", "bunny", "bear", "dino"]) }),
+  z.strictObject({ t: z.literal("avatar"), avatar: z.string().length(AVATAR_CELLS).regex(new RegExp("^[0-" + AVATAR_PALETTE.length + "]+$")).nullable(), avatarBase: z.custom<AvatarBase>(isAvatarBase) }),
   // at은 입력이 실제로 일어난 서버 기준 시각입니다. 묶어 보내도 골인 순서가 밀리지 않습니다.
   z.strictObject({ t: z.literal("input"), inputs: z.array(z.strictObject({ at: z.number(), input: gameInput })).min(1).max(40) }),
   z.strictObject({

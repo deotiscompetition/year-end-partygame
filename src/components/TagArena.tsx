@@ -2,7 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef } from "react";
 import { Move } from "lucide-react";
-import { outfitKey } from "@/game/avatar";
+import { decodeStyle } from "@/game/avatar";
 import {
   WIDTH, HEIGHT, DEPTH, ORIGIN, courtMap, createScene, faceCanvas, fallbackCourt, fallbackRunner,
   sizeFor, type Look, type Runner,
@@ -46,8 +46,12 @@ function drawOverlay(ctx: CanvasRenderingContext2D, runners: Runner[], playerId:
     }
     if (mine || player.it) {
       ctx.beginPath();
-      const radius = size * unit * (1.22 + pulse * 0.06);
-      ctx.ellipse(px, py - 0.92 * size * unit, radius, radius * 1.31, 0, 0, 2 * Math.PI);
+      const held = r.style.item !== "none";
+      const tall = r.style.hat !== "none" || r.style.suit === "bunny";
+      const pad = pulse * 0.05;
+      ctx.ellipse(px + (held ? 0.22 * size * unit : 0), py - (tall ? 1.05 : 0.92) * size * unit,
+        (held ? 1.56 + pad : 1.22 + pad) * size * unit, (tall ? 1.86 + pad : 1.6 + pad) * size * unit,
+        0, 0, 2 * Math.PI);
       ctx.strokeStyle = mine ? ME : IT;
       ctx.lineWidth = Math.max(2, unit * 0.12);
       ctx.stroke();
@@ -61,7 +65,8 @@ function drawOverlay(ctx: CanvasRenderingContext2D, runners: Runner[], playerId:
     const half = Math.min(ctx.measureText(title).width / 2 + font * 0.46, font * (mine || player.it ? 5 : 3.4), w / 2);
     const px = Math.max(half, Math.min(w - half, w / 2 + x * unit));
     const py = ground + y * DEPTH * unit;
-    const ears = runners[i].suit === "bunny" ? 2.83 : 2.42;
+    const { hat, suit } = runners[i].style;
+    const ears = hat !== "none" || suit === "bunny" ? 3 : 2.5;
     const above = py - ears * size * unit - labelH / 2;
     const below = py + size * unit * (mine || player.it ? 0.82 : 0.52) + labelH / 2;
     const cost = (cy: number) => {
@@ -154,11 +159,17 @@ function mountArena(board: HTMLDivElement, read: () => Props, playing: boolean) 
         const r = previous.get(player.id);
         const look = looks?.[player.id];
         const avatar = look?.avatar ?? null;
-        const suit = outfitKey(look?.avatarBase);
-        if (!r) return { player, x: player.x, y: player.y, lean: 0, step: 0, suit, avatar, face: faceCanvas(avatar) };
+        const base = look?.avatarBase;
+        if (!r) return {
+          player, x: player.x, y: player.y, lean: 0, step: 0,
+          base, style: decodeStyle(base), avatar, face: faceCanvas(avatar),
+        };
         if (r.avatar !== avatar) r.face = faceCanvas(avatar);
         r.avatar = avatar;
-        r.suit = suit;
+        if (r.base !== base) {
+          r.base = base;
+          r.style = decodeStyle(base);
+        }
         r.player = player;
         return r;
       }).sort((a, b) => priority(a) - priority(b));

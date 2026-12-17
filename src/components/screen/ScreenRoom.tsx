@@ -7,7 +7,7 @@ import { TagView } from "@/components/TagGame";
 import { CharacterPlaza } from "@/components/screen/CharacterPlaza";
 import { WelcomeBillboard } from "@/components/screen/WelcomeBillboard";
 import { RankingView, RoundResult } from "@/components/screen/NeonBoard";
-import { categoryLabel, ConnectionEnded, gameById, GameArt, GameIcon, games, Notice, QrImage, stageGame } from "@/components/shared";
+import { categoryLabel, ConnectionEnded, gameById, GameArt, games, Notice, QrImage, stageGame } from "@/components/shared";
 import { averageLabel, type GameDef } from "@/game/engine";
 import type { PlazaPlayer, ServerMessage, StageView, TeamView } from "@/game/protocol";
 import { secondsLeft, useNow, useRoom } from "@/room/useRoom";
@@ -290,7 +290,7 @@ function Playing({ stage, offset, players, scores, tag, looks }: {
   return (
     <div className="flex h-full flex-col gap-3 [&>section]:flex-1">
       <div className="flex items-center gap-3">
-        <GameIcon name={def.icon} className="size-8 text-gold" />
+        <GameArt game={def} compact />
         <h2 className="flex-1 text-3xl font-black">{def.name}</h2>
         <span className="rounded-full bg-gold px-5 py-1 text-3xl font-black tabular-nums text-night">{secondsLeft(stage.phaseEndsAt, now, offset)}</span>
       </div>
