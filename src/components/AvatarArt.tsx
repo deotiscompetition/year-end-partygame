@@ -1,5 +1,6 @@
 "use client";
 
+import { Headwear, Prop, Tailoring } from "./Wardrobe";
 import { memo, useEffect, useRef, useId } from "react";
 import { AVATAR_PALETTE, AVATAR_SIZE, decodeStyle, styleColor, type AvatarBase, type Style } from "@/game/avatar";
 
@@ -9,6 +10,14 @@ const suits = {
   bunny: ["100% 0%", 44, 45.6],
   bear: ["0% 100%", 52.4, 41.4],
   dino: ["100% 100%", 44.6, 42.8],
+  dog: ["0% 0%", 51, 42], fox: ["100% 0%", 46.5, 42],
+  panda: ["0% 100%", 51, 39], koala: ["100% 100%", 45, 39],
+  tiger: ["0% 0%", 52, 44], lion: ["100% 0%", 46, 44],
+  penguin: ["0% 100%", 52, 40], owl: ["100% 100%", 46, 40],
+  frog: ["0% 0%", 52, 41], chick: ["100% 0%", 47, 42],
+  pig: ["0% 100%", 52, 39], cow: ["100% 100%", 47, 39],
+  sheep: ["0% 0%", 51, 41], deer: ["100% 0%", 45, 41],
+  shark: ["0% 100%", 53, 39], dragon: ["100% 100%", 46, 39],
 } as const;
 
 export function FacePaint({ avatar }: { avatar: string }) {
@@ -45,9 +54,10 @@ function Accessories({ style, x }: { style: Style; x: number }) {
           <stop stopColor="#fffca7" /><stop offset=".43" stopColor="#ffcc2b" /><stop offset="1" stopColor="#d56108" />
         </linearGradient>
       </defs>
-      <g transform={`translate(${x - 50} ${suit === "bear" || suit === "dino" ? -2 : 0})`}>
+      <g transform={`translate(${x - 50} ${suits[suit][0].endsWith(" 100%") ? -4 : 0})`}>
         {(clothes !== "basic" || color !== "default") && <g fill={cloth} stroke="#40224044" strokeWidth=".5">
           <path d="M-12 60Q-17 60 -21 67L-15 71L-12 69L-13 81Q0 85 13 81L12 69L15 71L21 67Q17 60 12 60Q0 64 -12 60Z" />
+          <Tailoring kind={clothes} cloth={cloth} gold={trim} />
           {clothes === "tee" && <path fill="white" d="M0 66L2 69L6 69L3 72L4 76L0 74L-4 76L-3 72L-6 69L-2 69Z" />}
           {clothes === "overalls" && <>
             <path fill="#fff1ca" d="M-11 61Q0 64 11 61V72H-11Z" />
@@ -63,6 +73,7 @@ function Accessories({ style, x }: { style: Style; x: number }) {
           </>}
         </g>}
         <g transform={`translate(0 ${suit === "bunny" ? 5 : 2}) rotate(-7)`}>
+          <Headwear kind={hat} cloth={cloth} gold={trim} />
           {hat === "cap" && <>
             <path fill={cloth} stroke="#2a204750" d="M-17 21Q-18 4 0 4Q16 4 17 21Z" />
             <ellipse cy="20" cx="4" rx="20" ry="4" fill={cloth} stroke="#34215955" />
@@ -80,6 +91,7 @@ function Accessories({ style, x }: { style: Style; x: number }) {
           </>}
         </g>
         {item !== "none" && <g transform="translate(20 70) rotate(17)">
+          <Prop kind={item} gold={trim} />
           {item === "hammer" && <>
             <rect x="-2" y="-21" width="4" height="25" rx="2" fill="#a95b22" />
             <rect x="-12" y="-32" width="24" height="16" rx="4" fill="#ef364a" stroke="#ac1b45" />
@@ -110,9 +122,10 @@ export const AvatarArt = memo(function AvatarArt({ avatar, base, className }: {
 }) {
   const style = decodeStyle(base);
   const [position, x, y] = suits[style.suit];
+  const sheet = Math.floor(Object.keys(suits).indexOf(style.suit) / 4);
   return (
     <span aria-hidden className={`relative block ${className}`} style={{
-      backgroundImage: "url(/tag-suits.png)", backgroundSize: "200% 200%", backgroundPosition: position,
+      backgroundImage: sheet ? `url(/animals-${sheet}.webp)` : "url(/tag-suits.png)", backgroundSize: "200% 200%", backgroundPosition: position,
     }}>
       <Accessories style={style} x={x} />
       <span className="absolute h-[16%] w-[24%] -translate-1/2" style={{ left: x + "%", top: y + "%" }}>

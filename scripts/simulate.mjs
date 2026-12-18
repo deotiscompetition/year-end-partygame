@@ -1,7 +1,8 @@
 // 참가자 봇 시뮬레이터: 방을 만들고 N명을 입장시킨 뒤 전체 게임을 차례로 끝까지 진행해 점수를 검증합니다.
 // 사용: pnpm simulate --players=40 --teams=5 --url=http://127.0.0.1:8797 --password=local-admin [--games=tap,race]
-import { BLANK_AVATAR, decodeStyle, encodeStyle, outfitKey, styleColor, OUTFITS } from "../src/game/avatar.ts";
+import { BLANK_AVATAR, decodeStyle, encodeStyle, isAvatarBase, outfitKey, styleColor, OUTFITS, STYLE_LABELS } from "../src/game/avatar.ts";
 import { deepStrictEqual } from "node:assert";
+import { TAG_EDGE } from "../src/game/tag.ts";
 import { readFileSync } from "node:fs";
 import { memoryPattern, question, reflexDelay, RHYTHM_LANES, rhythmChart, secretNumber, typingSentences } from "../src/game/engine.ts";
 
@@ -15,7 +16,7 @@ const solo = options.mode === "solo";
 const teamCount = solo ? 0 : Number(options.teams ?? 5);
 const catalog = JSON.parse(readFileSync(new URL("../src/content/games.json", import.meta.url), "utf8"));
 const wanted = options.games?.split(",");
-const games = catalog.games.filter(game => (solo || game.kind !== "tag") && (!wanted || wanted.includes(game.id)));
+const games = catalog.games.filter(game => (solo || !["tag","water","drive","wall","lava","zombie"].includes(game.kind)) && (!wanted || wanted.includes(game.id)));
 if (!games.length) throw new Error("선택 가능한 게임이 없습니다. 술래잡기는 --mode=solo 전용입니다.");
 const wsUrl = code => `${base.replace(/^http/, "ws")}/api/rooms/${code}/ws`;
 
@@ -31,12 +32,31 @@ const send = (socket, message) => socket.readyState === WebSocket.OPEN && socket
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const assert = (ok, message) => { if (!ok) throw new Error(message); };
 
+// 항목별로 모든 선택지를 한 번씩 넣고 다른 항목과 섞여도 원래 설정을 복원하는지 확인합니다.
+deepStrictEqual(Object.keys(STYLE_LABELS), ["suit", "clothes", "hat", "color", "item"]);
+deepStrictEqual(Object.keys(STYLE_LABELS.suit), Object.keys(OUTFITS));
+const costume = { suit: "dragon", clothes: "raincoat", hat: "pilot", color: "teal", item: "lantern" };
+for (const [group, labels] of Object.entries(STYLE_LABELS)) {
+  assert(Object.keys(labels).length === 20, `${group} 선택지 수 오류`);
+  for (const [id, label] of Object.entries(labels)) {
+    const style = { ...costume, [group]: id };
+    const base = encodeStyle(style);
+    assert(/[가-힣]/.test(label) && isAvatarBase(base) && outfitKey(base) === style.suit, `${group}의 ${id} 저장 오류`);
+    assert(/^#[0-9a-f]{6}$/i.test(styleColor(style)), `${id} 색상 오류`);
+    deepStrictEqual(decodeStyle(base), style);
+  }
+}
+const legacyBase = "dino:overalls:crown:purple:icecream";
+deepStrictEqual(decodeStyle(legacyBase), { suit: "dino", clothes: "overalls", hat: "crown", color: "purple", item: "icecream" });
+assert(encodeStyle(decodeStyle(legacyBase)) === legacyBase, "기존 복합 캐릭터 호환 실패");
+
 const created = await fetch(`${base}/api/rooms`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ password: options.password ?? "local-admin", mode: solo ? "solo" : "team" }) });
 assert(created.status === 201, `방 생성 실패: ${created.status}`);
-const { code, adminToken, screenKey } = await created.json();
+const { code, adminToken, screenKey, createdAt, expiresAt } = await created.json();
+assert(expiresAt - createdAt === 600000, "일반 방 10분 제한");
 console.log(`방 ${code} · 참가자 ${playerCount}명 · ${solo ? "개인전" : `${teamCount}개 조`}`);
 
-// --idle-wait=초: 아무 활동 없이 기다리면 방이 스스로 닫히는지 봅니다(서버의 ROOM_IDLE_MINUTES를 짧게 두고 실행).
+// --idle-wait=초: 아무 활동 없이 기다리면 방이 스스로 닫히는지 봅니다(일반 방 기준 605초 권장).
 if (options["idle-wait"]) {
   const received = [];
   const watcher = await connect(code, message => received.push(message));
@@ -95,12 +115,15 @@ assert(stage.billboardLines.join("|") === billboardLines.join("|") && stage.entr
 const dashboard = async password => fetch(`${base}/api/dashboard`, { method: "POST", body: JSON.stringify({ password }) });
 assert((await dashboard("wrong")).status === 401, "대시보드가 잘못된 비밀번호를 통과시킴");
 const superPassword = options.password ?? "local-admin";
-const ticketResponse = await fetch(`${base}/api/tickets`, { method: "POST", body: JSON.stringify({ password: superPassword }) });
+const unconfirmed = await fetch(`${base}/api/tickets`, { method: "POST", body: JSON.stringify({ password: superPassword }) });
+assert(unconfirmed.status === 400, "결제 확인 없이 1일권 발급");
+const ticketResponse = await fetch(`${base}/api/tickets`, { method: "POST", body: JSON.stringify({ password: superPassword, paymentConfirmed: true }) });
 assert(ticketResponse.status === 201, "슈퍼 관리자가 1일 이용권을 발급하지 못함");
-const { code: ticketCode } = await ticketResponse.json();
+const { code: ticketCode, pass: issuedPass } = await ticketResponse.json();
 const ticketRoomResponse = await fetch(`${base}/api/rooms`, { method: "POST", body: JSON.stringify({ ticketCode, title: "이용권 방", mode: "solo" }) });
 assert(ticketRoomResponse.status === 201, "유효한 이용권으로 방을 만들지 못함");
 const ticketRoom = await ticketRoomResponse.json();
+assert(ticketRoom.access === "day" && ticketRoom.expiresAt === issuedPass.expiresAt && ticketRoom.expiresAt - issuedPass.issuedAt === 86400000, "1일권 방 운영 시간");
 const replayResponse = await fetch(`${base}/api/rooms`, { method: "POST", body: JSON.stringify({ ticketCode, title: "중복 방", mode: "team" }) });
 assert(replayResponse.status === 403, "이용권을 두 번 사용해 방을 만들 수 있음");
 const listed = async () => (await (await dashboard(superPassword)).json()).rooms.find(room => room.code === code);
@@ -180,20 +203,21 @@ for (const base of ["male", "female", ...Object.keys(OUTFITS)]) {
   deepStrictEqual(style, { suit, clothes: "basic", hat: "none", color: "default", item: "none" });
   assert(encodeStyle(style) === suit && styleColor(style) === OUTFITS[suit].color, "기존 캐릭터 호환 실패");
 }
-const costume = { suit: "dino", clothes: "overalls", hat: "crown", color: "purple", item: "icecream" };
 const savedBase = encodeStyle(costume);
-deepStrictEqual(decodeStyle(savedBase), costume);
-assert(outfitKey(savedBase) === costume.suit && /^#[0-9a-f]{6}$/i.test(styleColor(costume)), "꾸미기 동물 또는 색상 오류");
 for (const [drawing, avatarBase] of [
   [avatar, "male"], [updatedAvatar, "female"], [null, "female"], [updatedAvatar, "cat"], [avatar, "bear"],
-  [avatar, "bunny"], [updatedAvatar, "dino"], [null, savedBase], [updatedAvatar, savedBase],
+  [avatar, "bunny"], [updatedAvatar, "dino"], [updatedAvatar, legacyBase], [avatar, "penguin"],
+  [null, savedBase], [updatedAvatar, savedBase],
 ]) {
   send(returning.socket, { t: "avatar", avatar: drawing, avatarBase });
   await until(() => returning.personal.avatar === drawing && returning.personal.avatarBase === avatarBase
     && plaza.get(returningId)?.avatar === drawing && plaza.get(returningId)?.avatarBase === avatarBase, "캐릭터 저장 및 전광판 반영", 8000);
 }
 // 잘못된 조합은 서버가 거부하고, 직전에 저장한 그림과 꾸미기는 유지해야 합니다.
-for (const avatarBase of ["dino:overalls:crown:purple", "dino:tee:cap:unknown:flower", savedBase + ":extra", { ...costume }]) {
+for (const avatarBase of [
+  "dino:overalls:crown:purple", "dino:tee:cap:unknown:flower", savedBase + ":extra", { ...costume },
+  "dragon:pilot:raincoat:teal:lantern", "dragon:raincoat:pilot:teal:constructor", "__proto__",
+]) {
   returning.error = null;
   send(returning.socket, { t: "avatar", avatar: null, avatarBase });
   await until(() => returning.error?.code === "BAD_MESSAGE", "잘못된 꾸미기 거부", 4000);
@@ -233,7 +257,20 @@ function playBot(bot, def, seed, startedAt, endsAt) {
   const step = setInterval(() => {
     if (now() >= endsAt) return;
     switch (def.kind) {
+      case "water":
+        send(bot.socket, { t: "waterDrop" });
+        send(bot.socket, { t: "waterBlock", active: bot.i % 3 === 0 });
+        send(bot.socket, { t: "tagMove", x: Math.cos(bot.i), y: Math.sin(bot.i) });
+        break;
+      case "wall":
+      case "lava":
+      case "zombie":
+      case "drive":
       case "tag":
+        if (def.kind === "tag") {
+          send(bot.socket, { t: "tagDash" });
+          if (index++ % 5 === 0) send(bot.socket,{ t:"tagItem" });
+        }
         send(bot.socket, { t: "tagMove", x: Math.cos(bot.i), y: Math.sin(bot.i) });
         break;
       case "counter": push({ type: "count", n: 1 }); break;
@@ -293,6 +330,16 @@ for (const def of sequence) {
   const stoppers = bots.map(bot => playBot(bot, def, stage.seed, stage.startedAt, stage.phaseEndsAt));
   const startedAt = stage.startedAt;
   await until(() => plazaScores?.startedAt === startedAt && plazaScores.scores.length === playerCount, "전광판 개인 점수 목록", 5000);
+  if (["wall", "lava", "zombie"].includes(def.kind)) {
+    await until(() => tagSnapshot?.startedAt === startedAt && tagSnapshot.frame.survival === def.kind && tagSnapshot.frame.players.length >= playerCount, def.id+" 전원 접속");
+  }
+  if (["water", "drive"].includes(def.kind)) {
+    await until(() => tagSnapshot?.startedAt === startedAt && tagSnapshot.frame.players.length >= playerCount, def.id + " 전원 접속");
+    const frame = tagSnapshot.frame;
+    assert(frame.players.every(p => !p.name.includes("이름")), "실명 노출");
+    if (def.kind === "drive") assert(frame.players.length === playerCount && Number.isFinite(frame.road), "차량 수");
+    else assert(frame.size > 0 && frame.players.every(p => p.hp >= 0 && p.hp <= 3), "물풍선 체력");
+  }
   if (def.kind === "tag") {
     await until(() => tagSnapshot?.startedAt === startedAt && tagSnapshot.frame.players.some(p => p.score > 0), "술래잡기 전광판");
     await until(() => costumes?.startedAt === startedAt && returning.costumes?.startedAt === startedAt, "전광판과 폰에 술래잡기 외형 전달", 5000);
@@ -301,7 +348,7 @@ for (const def of sequence) {
     }
     const actors = tagSnapshot.frame.players;
     assert(actors.filter(p => p.it).length === 1 && actors.length === Math.max(2, playerCount), "술래 또는 참가자 수");
-    assert(actors.every(p => Math.abs(p.x) <= 10 && Math.abs(p.y) <= 10 && !p.name.includes("이름")), "위치 또는 실명 노출");
+    assert(actors.every(p => Math.abs(p.x) <= TAG_EDGE && Math.abs(p.y) <= TAG_EDGE && !p.name.includes("이름")), "위치 또는 실명 노출");
   }
   if (def.kind === "tap") {
     await until(() => (
@@ -313,6 +360,7 @@ for (const def of sequence) {
   await until(() => stage.phase === "result", `${def.id} 종료`);
   clearTimeout(endEarly);
   stoppers.forEach(stopBot => stopBot());
+  assert(stage.expiresAt === expiresAt, "게임으로 방 만료 시각이 바뀜");
   const ranking = stage.teamRanking;
   assert(ranking.length === teamCount, `${def.id}: 조 순위 수`);
   assert(ranking.every((row, i) => i === 0 || ranking[i - 1].average >= row.average), `${def.id}: 평균 정렬 오류`);

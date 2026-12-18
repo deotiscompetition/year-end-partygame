@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ClientMessage, ServerMessage, StageView, TagLooks } from "@/game/protocol";
-import type { TagFrame } from "@/game/tag";
+import type { ArenaFrame } from "@/game/arena";
+import { isArena } from "@/game/engine";
 
 function socketUrl(code: string): string {
   const { protocol, hostname, host } = window.location;
@@ -27,7 +28,7 @@ export function useRoom({ code, hello, onMessage }: Options) {
   const [ended, setEnded] = useState<"closed" | "lost" | null>(null);
   const [session, setSession] = useState(0);
   const [stage, setStage] = useState<StageView | null>(null);
-  const [tag, setTag] = useState<TagFrame | null>(null);
+  const [tag, setTag] = useState<ArenaFrame | null>(null);
   const [tagLooks, setTagLooks] = useState<TagLooks>({});
   const [offset, setOffset] = useState(0);
   const socketRef = useRef<WebSocket | null>(null);
@@ -69,7 +70,7 @@ export function useRoom({ code, hello, onMessage }: Options) {
         }
         if (message.t === "stage") {
           const { gameId, phase, startedAt } = message.stage;
-          const next = message.stage.mode === "solo" && gameId === "tag" && phase === "playing" ? startedAt : null;
+          const next = message.stage.mode === "solo" && isArena(gameId) && phase === "playing" ? startedAt : null;
           if (tagStart !== next) resetTag(next);
           setStage(message.stage);
           // 지연이 가장 작았던 메시지가 서버 시각에 가장 가깝습니다.

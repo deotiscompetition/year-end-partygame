@@ -1,4 +1,5 @@
 "use client";
+import { arenas, isArena } from "@/game/engine";
 
 import { useSearchParams } from "next/navigation";
 import { useState, useSyncExternalStore, type FormEvent } from "react";
@@ -59,12 +60,18 @@ function AdminBody({ code, stage, info, offset, send, connected, error }: { code
   const origin = useOrigin();
   const def = gameById(stage.gameId);
   const running = stage.phase === "countdown" || stage.phase === "playing";
+  const remaining = secondsLeft(stage.expiresAt, now, offset);
+  const clock = [Math.floor(remaining/3600), Math.floor(remaining/60)%60, remaining%60].map(n => String(n).padStart(2,"0")).join(":");
   const count: Partial<Record<TabId, number>> = { players: stage.playerCount, stats: info.rounds.length };
 
   return (
     <>
       <header className="flex flex-wrap items-center justify-between gap-2">
         <h1 className="flex-1 text-2xl font-black text-gold">{stage.title} <span className="text-base font-normal text-mist">방 {code}</span></h1>
+        <div className={`rounded-lg px-3 py-2 text-sm font-bold tabular-nums ${remaining <= 60 ? "bg-rose-950 text-rose-100" : "bg-panel text-cyan-200"}`}>
+          {stage.access === "day" ? "1일권" : stage.access === "trial" ? "10분 체험" : "기존 방"} · 방 종료까지 {clock}
+        </div>
+        {remaining <= 60 && <p role="alert" className="w-full text-sm font-bold text-berry">곧 방이 종료되고 통계가 삭제돼요. 지금 결과를 확인하세요.</p>}
         <a href="/backstage/" className="text-sm text-mist underline">방 목록</a>
         <a href={`/screen/?room=${code}&key=${info.screenKey}`} target="_blank" rel="noreferrer" className={button}>행사장 화면 열기</a>
         <p className={`w-full text-right ${connected ? "text-sm text-mist" : "text-sm text-berry"}`} role="status">
@@ -149,7 +156,7 @@ function SetupForm({ stage, entryCode, send }: { stage: StageView; entryCode: st
   const [title, setTitle] = useState(stage.title);
   const [mode, setMode] = useState(stage.mode);
   const [selected, setGameIds] = useState(stage.gameIds);
-  const choices = games.filter(game => mode === "solo" || game.kind !== "tag");
+  const choices = games.filter(game => mode === "solo" || !isArena(game.kind));
   const gameIds = selected.filter(id => choices.some(game => game.id === id));
   const [seconds, setSeconds] = useState<Record<string, string>>(() =>
     Object.fromEntries(games.map(game => [game.id, String(stage.durations[game.id] ?? game.durationSec)])));
@@ -186,7 +193,7 @@ function SetupForm({ stage, entryCode, send }: { stage: StageView; entryCode: st
         <legend className="mb-1 text-mist">진행 방식{stage.playerCount > 0 && " (참가자가 입장해 바꿀 수 없어요)"}</legend>
         <div className="flex gap-4">
           <label className="flex items-center gap-2"><input type="radio" name="mode" checked={mode === "team"} onChange={() => setMode("team")} />조 대항전</label>
-          <label className="flex items-center gap-2"><input type="radio" name="mode" checked={mode === "solo"} onChange={() => { setMode("solo"); setGameIds(ids => ids.includes("tag") ? ids : [...ids, "tag"]); }} />개인전 (조 없음)</label>
+          <label className="flex items-center gap-2"><input type="radio" name="mode" checked={mode === "solo"} onChange={() => { setMode("solo"); setGameIds(ids => Array.from(new Set([...ids, ...arenas]))); }} />개인전 (조 없음)</label>
         </div>
       </fieldset>
       <label className="flex flex-col gap-1 text-sm text-mist">
@@ -255,7 +262,7 @@ function SetupForm({ stage, entryCode, send }: { stage: StageView; entryCode: st
 function Controls({ stage, offset, send }: { stage: StageView; offset: number; send: Send }) {
   const now = useNow();
   const def = gameById(stage.gameId);
-  const available = games.filter(game => (stage.mode === "solo" || game.kind !== "tag") && stage.gameIds.includes(game.id));
+  const available = games.filter(game => (stage.mode === "solo" || !isArena(game.kind)) && stage.gameIds.includes(game.id));
   return (
     <section className={panel}>
       {stage.phase === "lobby" && (

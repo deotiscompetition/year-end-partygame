@@ -1,5 +1,6 @@
 import catalog from "../src/content/games.json";
 import type { GameMode } from "../src/game/protocol";
+import { checkout, DAY_MS, hashPass, stillPaid } from "./payments";
 import { Registry } from "./registry";
 import { Room, type Env } from "./room";
 
@@ -7,7 +8,6 @@ export { Registry, Room };
 
 const ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const MAX_TITLE = 30;
-const DAY_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_TITLE = "연말 대항전";
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
@@ -23,16 +23,11 @@ function newPassCode(): string {
   return [...bytes].map(byte => alphabet[byte % alphabet.length]).join("");
 }
 
-async function hashPass(code: string): Promise<string> {
-  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(code)));
-  return [...hash].map(byte => byte.toString(16).padStart(2, "0")).join("");
-}
-
 /** 다른 사이트에서 방을 만들거나 접속하지 못하게 합니다. 로컬 개발에서는 폰 테스트를 위해 열어 둡니다. */
 function allowedOrigin(request: Request, env: Env): boolean {
   if (env.ENVIRONMENT !== "production") return true;
   const origin = request.headers.get("Origin");
-  return origin !== null && new URL(origin).host === new URL(request.url).host;
+  return origin === new URL(request.url).origin;
 }
 
 async function samePassword(a: string, b: string): Promise<boolean> {
@@ -41,7 +36,7 @@ async function samePassword(a: string, b: string): Promise<boolean> {
   return left.every((byte, i) => byte === right[i]);
 }
 
-type AdminBody = { free?: unknown; password?: unknown; ticketCode?: unknown; title?: unknown; mode?: unknown };
+type AdminBody = { paymentConfirmed?: unknown; free?: unknown; password?: unknown; ticketCode?: unknown; title?: unknown; mode?: unknown };
 
 /** 관리자 요청 확인. 통과하면 본문을, 아니면 오류 응답을 돌려줍니다. */
 async function authorize(request: Request, env: Env): Promise<AdminBody | Response> {
@@ -64,6 +59,11 @@ const worker = {
       if (!/^[a-zA-Z0-9_-]{1,64}$/.test(profile)) return json({ error: "NOT_CONFIGURED" }, 404);
       return Response.redirect(`https://buymeacoffee.com/${profile}`, 302);
     }
+    if (url.pathname.startsWith("/api/payments/")) {
+      const localRead = request.method === "GET" && !request.headers.has("Origin") && request.headers.get("Sec-Fetch-Site") === "same-origin";
+      if (!localRead && !allowedOrigin(request,env)) return json({error:"FORBIDDEN"},403);
+      return checkout(request,env);
+    }
     if (!allowedOrigin(request, env)) return json({ error: "FORBIDDEN" }, 403);
 
     if (url.pathname === "/api/dashboard" && request.method === "POST") {
@@ -76,6 +76,7 @@ const worker = {
     if (url.pathname === "/api/tickets" && request.method === "POST") {
       const auth = await authorize(request, env);
       if (auth instanceof Response) return auth;
+      if (auth.paymentConfirmed !== true) return json({ error: "PAYMENT_REQUIRED" }, 400);
       const code = newPassCode();
       const issuedAt = Date.now();
       const pass = { id: crypto.randomUUID(), codeHash: await hashPass(code), issuedAt, expiresAt: issuedAt + DAY_MS, redeemedAt: null, roomCode: null, revokedAt: null };
@@ -115,9 +116,18 @@ const worker = {
       const passHash = !superAdmin && ticketCode ? await hashPass(ticketCode) : null;
       for (let attempt = 0; attempt < 5; attempt++) {
         const code = newCode();
-        if (passHash && !await registry.redeemPass(passHash, Date.now(), code)) return json({ error: "TICKET_INVALID" }, 403);
+        const pass = passHash ? await registry.redeemPass(passHash,Date.now(),code) : null;
+        if (passHash && !pass) return json({ error: "TICKET_INVALID" }, 403);
+        if (pass && pass.source === "toss" && passHash) {
+          const paid = await stillPaid(env,pass.id,pass.issuedAt).catch(()=>undefined);
+          if (!paid) {
+            await registry.releasePass(passHash,code);
+            return paid === undefined ? json({error:"PAYMENT_UNAVAILABLE"},503) : json({error:"TICKET_INVALID"},403);
+          }
+        }
         const stub = env.ROOMS.get(env.ROOMS.idFromName(code));
         const query = new URLSearchParams({ code, title: title || DEFAULT_TITLE, mode });
+        if (pass) query.set("passExpiresAt",String(pass.expiresAt));
         if (free) query.set("free", "1");
         if (dailyHash && !await registry.reserveDailyRoom(dailyHash, code))
           return json({ error: "DAILY_LIMIT" }, 429);
@@ -132,7 +142,8 @@ const worker = {
         if (!response.ok && dailyHash) await registry.releaseDailyRoom(dailyHash, code);
         if (response.ok) return json({ code, ...(await response.json<{ adminToken: string; screenKey: string }>()) }, 201);
         if (passHash) await registry.releasePass(passHash, code);
-        if (passHash) return json({ error: "NO_CODE" }, 503);
+        if (response.status === 410) return json({ error:"TICKET_INVALID" },403);
+        if (response.status !== 409) return json({ error: "NO_CODE" }, 503);
       }
       return json({ error: "NO_CODE" }, 503);
     }

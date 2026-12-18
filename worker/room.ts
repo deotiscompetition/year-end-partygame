@@ -1,7 +1,10 @@
 import { DurableObject } from "cloudflare:workers";
 import { BLANK_AVATAR, DEFAULT_AVATAR_BASE, type AvatarBase } from "../src/game/avatar";
 import catalog from "../src/content/games.json";
-import { advanceTag, newTag, steerTag, syncTagPlayers, tagFrame, type TagState } from "../src/game/tag";
+import { advanceArena, newArena, steerArena, syncArena, arenaFrame, type Arena } from "../src/game/arena";
+import { dashTag, useTagItem as activateTagItem } from "../src/game/tag";
+import { blockWater, dropWater } from "../src/game/water";
+import { arenas, isArena } from "../src/game/engine";
 import { applyInput, liveValue, newRun, rankPlayers, rankTeams, REFLEX_MAX_DELAY_MS, REFLEX_NO_RESPONSE_MS, valueLabel, type GameDef, type PlayerRank, type Run, type TeamRank } from "../src/game/engine";
 import {
   clientMessage, COUNTDOWN_MS, DEFAULT_BILLBOARD_LINES, DEFAULT_BILLBOARD_TICKER, displayName, MAX_ENTRY_ATTEMPTS, MAX_PLAYERS, rankByScore, TEAM_COLORS, withDuration,
@@ -15,17 +18,14 @@ export type Env = {
   ADMIN_LIMIT: { limit(options: { key: string }): Promise<{ success: boolean }> };
   ENVIRONMENT: string;
   ADMIN_PASSWORD?: string;
-  /** 이 시간(분) 동안 관리자 조작·입장·게임 입력이 없으면 방을 닫습니다. */
-  ROOM_IDLE_MINUTES?: string;
-  /** 게임 기록이 있는 방의 대기 시간(분). 행사 중 쉬는 동안 점수가 지워지지 않게 더 길게 둡니다. */
-  ROOM_PLAYED_IDLE_MINUTES?: string;
+  TOSS_CLIENT_KEY?: string;
+  TOSS_SECRET_KEY?: string;
 };
 
 const games = catalog.games as GameDef[];
-const allowedInMode = (mode: GameMode, id: string) => mode === "solo" || id !== "tag";
+const allowedInMode = (mode: GameMode, id: string) => mode === "solo" || !isArena(id);
 const gameIdsFor = (mode: GameMode) => games.map(game => game.id).filter(id => allowedInMode(mode, id));
-const DEFAULT_IDLE_MINUTES = 10;
-const DEFAULT_PLAYED_IDLE_MINUTES = 60;
+const TRIAL_MS = 10 * 60_000;
 const STAGE_MS = 250;
 const TAG_FRAME_MS = 80;
 /** 폰은 큰 화면보다 드물게(1초) 받습니다. 참가자가 많아도 전송량이 폭증하지 않게 하는 핵심입니다. */
@@ -64,12 +64,13 @@ type RoomState = {
   phaseEndsAt: number | null;
   startedAt: number | null;
   runs: Record<string, Run>;
-  tag?: TagState;
+  tag?: Arena;
   teamRanking: TeamRank[];
   playerRanking: PlayerRank[];
   top: TopPlayer[];
   played: PlayedGame[];
-  expiresAt: number;
+  access?: "trial" | "day";
+  readonly expiresAt: number;
 };
 
 type Attachment = { role: "admin" | "screen" | "player" | null; playerId?: string };
@@ -99,15 +100,16 @@ export class Room extends DurableObject<Env> {
         players: stored.players.map(player => ({ ...player, score: player.score ?? 0 })),
         played: stored.played.map(entry => ({ ...entry, mvps: entry.mvps ?? [] })),
       } : null;
-      // 이전 버전에서 저장된 팀전 방도 진행 기록은 유지하고 술래잡기만 제외합니다.
+      // 이전 팀전 방도 진행 기록을 유지하고 개인전 전용 게임을 제외합니다.
       if (this.room?.mode === "team") {
         const room = this.room;
         room.gameIds = room.gameIds.filter(id => allowedInMode(room.mode, id));
         if (!room.gameIds.length) room.gameIds = gameIdsFor(room.mode);
-        delete room.durations.tag;
-        if (room.gameId === "tag" && ["rules", "countdown", "playing"].includes(room.phase)) this.openSelect();
+        for (const id of arenas) delete room.durations[id];
+        if (isArena(room.gameId) && ["rules", "countdown", "playing"].includes(room.phase)) this.openSelect();
         else this.stopTag();
       }
+      if (this.room && Date.now() >= this.room.expiresAt) return;
       if (this.room?.tag) {
         this.syncTag();
         this.queueTag();
@@ -117,23 +119,28 @@ export class Room extends DurableObject<Env> {
 
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
+    if (this.room && Date.now() >= this.room.expiresAt) await this.closeRoom();
     if (url.pathname === "/init") {
       if (this.room) return new Response("exists", { status: 409 });
       const adminToken = randomToken();
       const screenKey = randomToken();
       const mode = url.searchParams.get("mode") === "solo" ? "solo" : "team";
+      const createdAt = Date.now();
+      const access = url.searchParams.has("passExpiresAt") ? "day" : "trial";
+      const expiresAt = access === "day" ? Number(url.searchParams.get("passExpiresAt")) : createdAt + TRIAL_MS;
+      if (!Number.isSafeInteger(expiresAt) || expiresAt <= createdAt) return new Response("expired", {status:410});
       this.room = {
-        code: url.searchParams.get("code") ?? "", title: url.searchParams.get("title") ?? "", mode, screenTab: "progress", leaders: [], gameIds: gameIdsFor(mode), durations: {}, rounds: [], createdAt: Date.now(),
+        code: url.searchParams.get("code") ?? "", title: url.searchParams.get("title") ?? "", mode, screenTab: "progress", leaders: [], gameIds: gameIdsFor(mode), durations: {}, rounds: [], createdAt, access,
         adminToken, screenKey, entryCode: "", billboardLines: url.searchParams.has("free")
           ? ["함께 즐기는", url.searchParams.get("title") || catalog.site.name, "환영합니다"]
           : [...DEFAULT_BILLBOARD_LINES], billboardTicker: DEFAULT_BILLBOARD_TICKER, phase: "lobby", teams: [], players: [],
         gameId: null, seed: 0, phaseEndsAt: null, startedAt: null, runs: {}, teamRanking: [], playerRanking: [], top: [], played: [],
-        expiresAt: Date.now() + this.idleMs(),
+        expiresAt,
       };
       await this.save();
       await this.schedule();
       this.report();
-      return Response.json({ adminToken, screenKey });
+      return Response.json({ adminToken, screenKey, createdAt, access, expiresAt: this.room.expiresAt });
     }
     if (url.pathname === "/close") {
       if (!this.room) return new Response("no room", { status: 404 });
@@ -156,6 +163,7 @@ export class Room extends DurableObject<Env> {
   async webSocketMessage(socket: WebSocket, raw: string | ArrayBuffer): Promise<void> {
     const room = this.room;
     if (!room || typeof raw !== "string" || raw.length > MAX_MESSAGE_CHARS) return;
+    if (Date.now() >= room.expiresAt) return this.closeRoom();
     if (!this.allow(socket)) return;
     let message: ClientMessage;
     try {
@@ -200,17 +208,28 @@ export class Room extends DurableObject<Env> {
         if (!player) return;
         player.avatar = message.avatar === BLANK_AVATAR ? null : message.avatar;
         player.avatarBase = message.avatarBase;
-        room.expiresAt = Date.now() + this.idleMs();
         await this.save();
         if (this.room !== room || !room.players.includes(player)) return;
         this.send(socket, { t: "personal", personal: this.personal(player, rankByScore(room.players)) });
         this.broadcastScreen({ t: "plazaPlayer", player: this.plazaPlayer(player) });
         return;
       }
+      case "tagItem":
+      case "tagDash":
+      case "waterDrop":
+      case "waterBlock":
       case "tagMove":
         if (attachment.role === "player" && attachment.playerId && room.mode === "solo" && room.tag && room.phase === "playing"
           && room.phaseEndsAt !== null && Date.now() < room.phaseEndsAt) {
-          steerTag(room.tag, attachment.playerId, message.x, message.y);
+          if (message.t === "tagMove") steerArena(room.tag, attachment.playerId, message.x, message.y);
+          else if (message.t === "tagItem") {
+            if ("it" in room.tag) activateTagItem(room.tag, attachment.playerId);
+          } else if (message.t === "tagDash") {
+            if ("it" in room.tag) dashTag(room.tag, attachment.playerId);
+          } else if ("water" in room.tag) {
+            if (message.t === "waterDrop") dropWater(room.tag.water, attachment.playerId);
+            else blockWater(room.tag.water, attachment.playerId, message.active);
+          }
         }
         return;
       case "input":
@@ -254,12 +273,6 @@ export class Room extends DurableObject<Env> {
       }
     }
     await this.schedule();
-  }
-
-  private idleMs(): number {
-    const played = Boolean(this.room?.played.length);
-    const minutes = Number(played ? this.env.ROOM_PLAYED_IDLE_MINUTES : this.env.ROOM_IDLE_MINUTES);
-    return (minutes > 0 ? minutes : played ? DEFAULT_PLAYED_IDLE_MINUTES : DEFAULT_IDLE_MINUTES) * 60 * 1000;
   }
 
   /** 연결을 모두 끊고 방 데이터를 지웁니다. 화면들은 CLOSED를 받으면 재접속하지 않습니다. */
@@ -321,7 +334,6 @@ export class Room extends DurableObject<Env> {
       id: randomToken().slice(0, 12), teamId: room.mode === "team" ? message.teamId : "", name: message.name, nickname: message.nickname, token: randomToken(), score: 0, avatarBase: DEFAULT_AVATAR_BASE,
     };
     room.players.push(player);
-    room.expiresAt = Date.now() + this.idleMs();
     this.ensureRun(player.id);
     this.attachPlayer(socket, player, true);
     await this.save();
@@ -363,9 +375,9 @@ export class Room extends DurableObject<Env> {
     socket.serializeAttachment({ role: "player", playerId: player.id } satisfies Attachment);
     this.ensureRun(player.id);
     const tag = this.room!.tag;
-    const joiningTag = tag && !tag.actors[player.id]?.online;
+    const joiningTag = tag && !arenaFrame(tag).players.some(p => p.id === player.id);
     this.syncTag();
-    if (tag) steerTag(tag, player.id, 0, 0);
+    if (tag) steerArena(tag, player.id, 0, 0);
     const personal = this.personal(player, rankByScore(this.room!.players));
     this.send(socket, isNew ? { t: "joined", token: player.token, personal } : { t: "personal", personal });
     this.send(socket, this.stageMessage());
@@ -391,8 +403,6 @@ export class Room extends DurableObject<Env> {
     }
     if (run === room.runs[playerId]) return;
     room.runs[playerId] = run;
-    // 메모리 값만 늘립니다. 알람이 울릴 때 이 값을 보고 다시 예약합니다.
-    room.expiresAt = now + this.idleMs();
     this.queueStage();
   }
 
@@ -411,7 +421,6 @@ export class Room extends DurableObject<Env> {
 
   private async adminAction(socket: WebSocket, message: ClientMessage): Promise<void> {
     const room = this.room!;
-    room.expiresAt = Date.now() + this.idleMs();
     switch (message.t) {
       case "setup": {
         if (["countdown", "playing"].includes(room.phase)) return this.fail(socket, "BUSY", "게임이 끝난 뒤에 저장해 주세요.");
@@ -432,7 +441,7 @@ export class Room extends DurableObject<Env> {
         room.billboardTicker = message.billboardTicker;
         room.gameIds = gameIds;
         room.durations = message.durations;
-        if (room.mode === "team") delete room.durations.tag;
+        if (room.mode === "team") for (const id of arenas) delete room.durations[id];
         if (room.phase === "rules" && !this.canPlay(room.gameId)) this.openSelect();
         room.entryCode = message.entryCode;
         room.teams = names.map(name => kept.get(name) ?? { id: randomToken().slice(0, 10), name, color: free.shift() ?? TEAM_COLORS[0], score: 0 });
@@ -477,7 +486,6 @@ export class Room extends DurableObject<Env> {
         }
         room.rounds = [];
         room.played = [];
-        room.expiresAt = Date.now() + this.idleMs();
         room.leaders = [];
         room.gameId = null;
         this.clearRound();
@@ -540,8 +548,8 @@ export class Room extends DurableObject<Env> {
     room.startedAt = now;
     // 순간 포착은 가장 늦게 바뀌는 사람도 반응할 시간을 보장합니다.
     room.phaseEndsAt = now + (def.kind === "reflex" ? REFLEX_MAX_DELAY_MS + REFLEX_NO_RESPONSE_MS : def.durationSec * 1000);
-    if (def.kind === "tag") {
-      room.tag = newTag(now);
+    if (isArena(def.kind)) {
+      room.tag = newArena(def.kind, now, room.seed, room.players.length);
       this.syncTag();
     }
   }
@@ -551,10 +559,10 @@ export class Room extends DurableObject<Env> {
     const room = this.room;
     if (!room?.tag || room.phaseEndsAt === null) return;
     const now = Date.now();
-    advanceTag(room.tag, Math.min(now, room.phaseEndsAt), room.runs);
+    advanceArena(room.tag, Math.min(now, room.phaseEndsAt), room.runs);
     if (now >= room.phaseEndsAt) return;
     const online = this.onlinePlayers(closing);
-    syncTagPlayers(room.tag, room.players.filter(player => online.has(player.id)), room.seed);
+    syncArena(room.tag, room.players.filter(player => online.has(player.id)), room.seed);
   }
 
   /** 시작·접속 때만 외형 전체를 보내고 기존 연결에는 새로 등장한 한 명만 추가합니다. */
@@ -562,8 +570,9 @@ export class Room extends DurableObject<Env> {
     const room = this.room;
     if (!room?.tag || room.startedAt === null) return;
     const { tag, startedAt } = room;
+    const active = new Set(arenaFrame(tag).players.map(p => p.id));
     const looks = Object.fromEntries(room.players
-      .filter(player => tag.actors[player.id]?.online)
+      .filter(player => active.has(player.id))
       .map(({ id, avatar, avatarBase }) => [id, { avatar: avatar ?? null, avatarBase: avatarBase ?? DEFAULT_AVATAR_BASE }]));
     const message: ServerMessage = { t: "tagLooks", startedAt, looks };
     if (target) this.send(target, message);
@@ -577,7 +586,7 @@ export class Room extends DurableObject<Env> {
   private sendTag(target?: WebSocket): void {
     const room = this.room;
     if (!room?.tag || room.startedAt === null) return;
-    const message: ServerMessage = { t: "tag", startedAt: room.startedAt, frame: tagFrame(room.tag) };
+    const message: ServerMessage = { t: "tag", startedAt: room.startedAt, frame: arenaFrame(room.tag) };
     if (target) this.send(target, message);
     else this.broadcastTag(message);
   }
@@ -599,12 +608,13 @@ export class Room extends DurableObject<Env> {
       const room = this.room;
       if (!room?.tag || room.phaseEndsAt === null) return;
       const now = Date.now();
+      if (now >= room.expiresAt) return;
       if (now >= room.phaseEndsAt) {
         this.endGame();
         void this.commit().then(() => this.schedule());
         return;
       }
-      advanceTag(room.tag, now, room.runs);
+      advanceArena(room.tag, now, room.runs);
       this.sendTag();
       this.queueStage();
       this.queueTag();
@@ -620,7 +630,7 @@ export class Room extends DurableObject<Env> {
   private endGame(): void {
     const room = this.room!;
     if (room.tag && room.phaseEndsAt !== null) {
-      advanceTag(room.tag, Math.min(Date.now(), room.phaseEndsAt), room.runs);
+      advanceArena(room.tag, Math.min(Date.now(), room.phaseEndsAt), room.runs);
       this.stopTag();
     }
     const def = this.currentDef()!;
@@ -641,7 +651,6 @@ export class Room extends DurableObject<Env> {
       winners: room.teamRanking.filter(entry => entry.rank === 1 && entry.points > 0).map(entry => entry.teamId),
       mvps: this.topPlayers(def, room.playerRanking.filter(entry => entry.rank === 1).slice(0, MAX_MVPS).map(entry => entry.playerId)),
     });
-    room.expiresAt = Date.now() + this.idleMs();
     room.rounds.push({
       round: room.rounds.length + 1, gameId: def.id, endedAt: Date.now(), participants: room.playerRanking.length, total: room.players.length,
       teamRanking: room.teamRanking, top: room.top,
@@ -706,7 +715,7 @@ export class Room extends DurableObject<Env> {
       top = this.topPlayers(def, this.liveRanking.slice(0, TOP_COUNT).map(entry => entry.playerId));
     }
     const stage: StageView = {
-      code: room.code, title: room.title, entryCode: room.entryCode, billboardLines: room.billboardLines, billboardTicker: room.billboardTicker,
+      code: room.code, title: room.title, access: room.access, expiresAt: room.expiresAt, entryCode: room.entryCode, billboardLines: room.billboardLines, billboardTicker: room.billboardTicker,
       mode: room.mode, screenTab: room.screenTab, leaders: room.leaders, gameIds: room.gameIds, durations: room.durations, phase: room.phase, gameId: room.gameId, seed: room.seed, phaseEndsAt: room.phaseEndsAt, startedAt: room.startedAt,
       teams: room.teams.map(team => {
         const stat = stats.get(team.id)!;
@@ -808,6 +817,7 @@ export class Room extends DurableObject<Env> {
       this.stageTimer = null;
       const room = this.room;
       if (!room) return;
+      if (Date.now() >= room.expiresAt) return;
       if (room.phase === "playing" && this.everyoneDone()) {
         this.endGame();
         void this.commit().then(() => this.schedule());

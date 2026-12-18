@@ -291,10 +291,10 @@ function draw(back: CanvasRenderingContext2D, front: CanvasRenderingContext2D, a
     x = Math.max(-edge + (30 + 62 * rotation) * scale, Math.min(x, edge - (44 + 42 * rotation) * scale));
   }
   // 옷장 이미지의 사분면별 얼굴 중심 차이를 보정한다.
-  const center = suit === "cat" || suit === "bear" ? -2.5 : 5.6;
+  const center = suit === "cat" || suit === "bear" ? -2.5 : suit === "bunny" || suit === "dino" ? 5.6 : 0;
   actor.style.transform = `translate(${x + center * scale - 50}%, ${y}%) rotate(${angle}deg) scale(${scale})`;
   actor.style.clipPath = id === "race" && beat > 0.01
-    ? `inset(-10% -10% ${clothes === "dress" || clothes === "overalls" ? 12 : 18}% -10%)` : "";
+    ? `inset(-10% -10% ${["dress", "overalls", "robe", "kimono", "tutu", "raincoat", "cape"].includes(clothes) ? 12 : 18}% -10%)` : "";
   bg.oval(x, 88, 27, 5, "#10133355");
   function hand(s: number, px: number, py: number) {
     const ax = x + s * 14 * scale + angle * 0.19;

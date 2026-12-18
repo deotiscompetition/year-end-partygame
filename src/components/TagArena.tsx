@@ -4,10 +4,12 @@ import { useEffect, useLayoutEffect, useRef } from "react";
 import { Move } from "lucide-react";
 import { decodeStyle } from "@/game/avatar";
 import {
-  WIDTH, HEIGHT, DEPTH, ORIGIN, courtMap, createScene, faceCanvas, fallbackCourt, fallbackRunner,
+  WIDTH, HEIGHT, DEPTH, ORIGIN, createScene, faceCanvas, fallbackCourt, fallbackRunner,
   sizeFor, type Look, type Runner,
 } from "./TagScene";
-import type { TagFrame } from "@/game/tag";
+import { TAG_EDGE, type TagFrame } from "@/game/tag";
+import { areaAt, courtMap, drawLocator } from "./TagMap";
+import { drawFieldItems, drawPlayerEffects } from "./TagEffects";
 
 type Props = {
   frame: TagFrame | null;
@@ -18,19 +20,20 @@ type Props = {
 
 const IT = "#ff476a";
 const ME = "#ffda54";
+const tallHoods = new Set(["bunny", "deer", "fox", "shark", "dragon"]);
 
 function drawOverlay(ctx: CanvasRenderingContext2D, runners: Runner[], playerId: string | undefined,
   unit: number, fallback: boolean, pulse: number) {
   const w = unit * WIDTH;
   const h = unit * HEIGHT;
-  ctx.clearRect(0, 0, w, h);
-  const font = Math.max(10, Math.round(unit * 0.49));
+
+  const font = Math.max(10, Math.round(unit * (playerId ? 0.49 : 0.4)));
   ctx.font = `800 ${font}px Pretendard, system-ui, sans-serif`;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   const labels: { x: number; y: number; half: number }[] = [];
   const labelH = font * 1.5;
-  const size = sizeFor(runners.length);
+  const size = sizeFor(runners.length, !!playerId);
   const ground = h / 2 + ORIGIN * unit;
   for (const r of runners) {
     const { x, y, player } = r;
@@ -47,7 +50,7 @@ function drawOverlay(ctx: CanvasRenderingContext2D, runners: Runner[], playerId:
     if (mine || player.it) {
       ctx.beginPath();
       const held = r.style.item !== "none";
-      const tall = r.style.hat !== "none" || r.style.suit === "bunny";
+      const tall = r.style.hat !== "none" || tallHoods.has(r.style.suit);
       const pad = pulse * 0.05;
       ctx.ellipse(px + (held ? 0.22 * size * unit : 0), py - (tall ? 1.05 : 0.92) * size * unit,
         (held ? 1.56 + pad : 1.22 + pad) * size * unit, (tall ? 1.86 + pad : 1.6 + pad) * size * unit,
@@ -61,12 +64,12 @@ function drawOverlay(ctx: CanvasRenderingContext2D, runners: Runner[], playerId:
   for (let i = runners.length - 1; i >= 0; i--) {
     const { player, x, y } = runners[i];
     const mine = player.id === playerId;
-    const title = (mine ? "나 · " : "") + (player.it ? "술래 · " : "") + player.name;
+    const title = (player.freezeMs ? "⚡ " : player.dashMs > 3850 ? "🏃 " : "") + (mine ? "나 · " : "") + (player.it ? "술래 · " : "") + player.name;
     const half = Math.min(ctx.measureText(title).width / 2 + font * 0.46, font * (mine || player.it ? 5 : 3.4), w / 2);
     const px = Math.max(half, Math.min(w - half, w / 2 + x * unit));
     const py = ground + y * DEPTH * unit;
     const { hat, suit } = runners[i].style;
-    const ears = hat !== "none" || suit === "bunny" ? 3 : 2.5;
+    const ears = hat !== "none" || tallHoods.has(suit) ? 3 : 2.5;
     const above = py - ears * size * unit - labelH / 2;
     const below = py + size * unit * (mine || player.it ? 0.82 : 0.52) + labelH / 2;
     const cost = (cy: number) => {
@@ -120,18 +123,20 @@ function mountArena(board: HTMLDivElement, read: () => Props, playing: boolean) 
   }
   canvas.addEventListener("webglcontextlost", fallback);
   let unit = 0;
+  let crop = 0;
   const host = board.parentElement!;
   const resize = () => {
     const { clientWidth: w, clientHeight: h } = host;
-    unit = Math.min(w / WIDTH, h / HEIGHT);
+    unit = playing && h > w ? Math.min(w * 1.55 / WIDTH, Math.max(h*0.7, h - 116) / HEIGHT) : Math.min(w / WIDTH, h / HEIGHT);
     if (!unit) return;
+    crop = Math.max(0, (WIDTH - w / unit) / 2);
     const spare = h - unit * HEIGHT;
     board.style.width = `${unit * WIDTH}px`;
     board.style.height = `${unit * HEIGHT}px`;
     const below = spare >= 102;
     const side = (w - unit * WIDTH) / 2;
     board.style.top = `${(spare - (playing && below ? Math.min(spare, 128) : 0)) / 2}px`;
-    host.style.setProperty("--pad-x", below ? "50%" : `${Math.max(56, side / 2)}px`);
+    host.style.setProperty("--pad-x", below ? "20%" : `${Math.max(56, side / 2)}px`);
     host.style.setProperty("--pad-opacity", below || side >= 102 ? "0.65" : "0.2");
     const ratio = Math.min(2, window.devicePixelRatio || 1);
     overlay.width = Math.round(unit * WIDTH * ratio);
@@ -149,6 +154,7 @@ function mountArena(board: HTMLDivElement, read: () => Props, playing: boolean) 
   let runners: Runner[] = [];
   let last = performance.now();
   let animation = 0;
+  let focus: {x:number;y:number} | undefined;
   function tick(now: number) {
     const { frame, playerId, looks } = read();
     if (frame !== lastFrame || looks !== lastLooks) {
@@ -161,7 +167,7 @@ function mountArena(board: HTMLDivElement, read: () => Props, playing: boolean) 
         const avatar = look?.avatar ?? null;
         const base = look?.avatarBase;
         if (!r) return {
-          player, x: player.x, y: player.y, lean: 0, step: 0,
+          player, x: player.x, y: player.y, lean: 0, step: 0, stride: 0, prints: [],
           base, style: decodeStyle(base), avatar, face: faceCanvas(avatar),
         };
         if (r.avatar !== avatar) r.face = faceCanvas(avatar);
@@ -184,11 +190,78 @@ function mountArena(board: HTMLDivElement, read: () => Props, playing: boolean) 
       r.x += dx * blend;
       r.y += dy * blend;
       r.lean = reduced.matches ? 0 : Math.max(-0.23, Math.min(0.23, dx * 0.32));
-      r.step = reduced.matches ? 0 : Math.min(1, Math.hypot(dx, dy) * 3) * Math.sin(now / 64);
+      const stride = r.stride;
+      const travel = Math.hypot(dx, dy);
+      r.stride += travel * blend * 2.65;
+      r.step = reduced.matches ? 0 : Math.min(1, travel * 4) * Math.sin(r.stride);
+      if (!reduced.matches && Math.floor(stride / Math.PI) !== Math.floor(r.stride / Math.PI)) {
+        const angle = Math.atan2(dy, dx);
+        const foot = Math.cos(r.stride) > 0 ? 0.3 : -0.3;
+        r.prints.push({x:r.x - Math.sin(angle)*foot, y:r.y + Math.cos(angle)*foot, angle, at:now});
+      }
+      while (r.prints.length && now-r.prints[0].at > 640) r.prints.shift();
     }
-    if (unit) {
-      scene?.draw(runners);
-      drawOverlay(ctx, runners, playerId, unit, !scene, reduced.matches ? 0 : Math.sin(now / 165));
+    if (unit > 0) {
+      const me = runners.find(r => r.player.id === playerId);
+      if (playing && !me) {
+        board.style.visibility = "hidden";
+        animation = requestAnimationFrame(tick);
+        return;
+      }
+      board.style.visibility = "visible";
+      // 개인 카메라는 화면 비율에 따라 약 17~27m, 관전 카메라는 160m 전체를 담는다.
+      const scale = me ? 0.94 : 10 / TAG_EDGE;
+      const zoom = scale * TAG_EDGE / 10;
+      const center = (v:number, padding=0) => {
+        const edge = 10 * (zoom-1) + padding;
+        return Math.max(-edge, Math.min(edge, v * scale));
+      };
+      if (!focus) focus = {x:center(me?.x ?? 0, crop),y:center(me?.y ?? 0)};
+      const follow = reduced.matches ? 1 : Math.min(1,blend*1.6);
+      focus.x += (center(me?.x ?? 0, crop) - focus.x) * follow;
+      focus.y += (center(me?.y ?? 0) - focus.y) * follow;
+      const {x, y} = focus;
+      const visible = runners.map(r => ({...r, x:r.x * scale - x, y:r.y * scale - y}))
+        .filter(r => Math.abs(r.x)<WIDTH/2-crop+2 && Math.abs(r.y)<HEIGHT/(2*DEPTH)+3);
+      scene?.draw(visible, zoom, x, y);
+      if (!scene) floor.style.transform = `translate(${-x * unit}px, ${(-y * DEPTH + ORIGIN * (1-zoom))*unit}px) scale(${zoom})`;
+      ctx.clearRect(0, 0, unit*WIDTH, unit*HEIGHT);
+      if (frame) drawFieldItems(ctx,frame,{unit,x,y,scale,now:reduced.matches ? 0 : now,playing});
+      for (const r of visible) for (const p of r.prints) {
+        ctx.save();
+        ctx.translate((WIDTH/2 + p.x*scale - x)*unit, (HEIGHT/2 + ORIGIN + (p.y*scale-y)*DEPTH)*unit);
+        ctx.rotate(p.angle);
+        ctx.globalAlpha = Math.max(0, 1-(now-p.at)/640);
+        ctx.fillStyle = r.player.it ? "#ff466d" : "#8efaff";
+        ctx.beginPath();
+        ctx.ellipse(0,0,unit*0.21,unit*0.12,0,0,Math.PI*2);
+        ctx.fill();
+        ctx.restore();
+      }
+      drawOverlay(ctx, visible, playerId, unit, !scene, reduced.matches ? 0 : Math.sin(now / 165));
+      drawPlayerEffects(ctx,visible,unit,reduced.matches ? 0 : now,!!playerId);
+      if (me) {
+        ctx.save();
+        const side = Math.min(78,Math.max(46,unit*2.8));
+        const nearCorner = (WIDTH/2+me.x*scale-x-crop)*unit < 135 && (HEIGHT/2+ORIGIN+(me.y*scale-y)*DEPTH)*unit < side+125;
+        ctx.translate(nearCorner ? (WIDTH-crop)*unit-120 : crop*unit+6,6);
+        drawLocator(ctx,me.x,me.y,side);
+        ctx.restore();
+        if (me.player.dashMs > 3850 && !reduced.matches) {
+          ctx.save();
+          ctx.translate(unit*WIDTH/2,unit*HEIGHT/2);
+          ctx.strokeStyle="#fff499b0";
+          ctx.lineWidth=unit*.09;
+          for (let i=0;i<32;i++) {
+            ctx.rotate(Math.PI/16);
+            ctx.beginPath();
+            ctx.moveTo((6+Math.sin(i*7+now/48))*unit,0);
+            ctx.lineTo(15*unit,0);
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+      }
     }
     animation = requestAnimationFrame(tick);
   }
@@ -300,15 +373,17 @@ export function TagArena(props: Props) {
   }, [playing, playerId]);
 
   const it = frame?.players.find(p => p.it);
+  const self = frame?.players.find(p=>p.id===playerId);
   return (
     <div
       className={`relative h-full w-full overflow-hidden select-none ${playing ? "touch-none cursor-grab active:cursor-grabbing" : ""}`}
       style={{ background: "radial-gradient(ellipse at center, #394197, #151738 70%, #0a1028)" }}
       role="group"
+      data-zone={self ? areaAt(self.x,self.y).id : undefined}
       aria-label={playing ? "술래잡기 경기장. 화면을 드래그하거나 방향키로 이동하세요." : "술래잡기 경기장"}
     >
-      <div ref={board} aria-hidden className="pointer-events-none absolute left-1/2 -translate-x-1/2">
-        <canvas width={1250} height={1075} className="absolute inset-0 h-full w-full" />
+      <div ref={board} aria-hidden className="pointer-events-none absolute left-1/2 -translate-x-1/2 overflow-hidden">
+        <canvas width={2000} height={1720} className="absolute inset-0 h-full w-full" />
         <canvas className="absolute inset-0 h-full w-full" />
         <canvas className="absolute inset-0 h-full w-full" />
       </div>

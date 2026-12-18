@@ -1,0 +1,26 @@
+.layout {display:flex;height:100%;justify-content:center;background:#0f1836}
+.track {position:relative;width:min(100%,85dvh);height:100%;overflow:hidden;isolation:isolate;user-select:none;background:linear-gradient(#2189ef,#9feaff 15%,#fff4cf 20%,#137dc9 20%,#1ed9ec 45%,#b7fff6 60%,#ffe1a2 60%);font-weight:900}
+.sun {position:absolute;top:11%;left:68%;width:12%;aspect-ratio:1;border-radius:50%;background:#fff9c2;box-shadow:0 0 35px #fff88a}
+.track:before {content:"";position:absolute;top:13%;height:10%;width:100%;background:linear-gradient(#4cb8a7,#2078a2);clip-path:polygon(0 0,10% 20%,15% 60%,30% 39%,47% 90%,67% 99%,89% 45%,100% 22%,100% 100%,0 100%)}
+.kart {position:absolute;aspect-ratio:1/1.2;transform:translateX(-50%);transition:left .1s linear,width .1s linear,bottom .1s linear;filter:drop-shadow(0 3px 2px #15153760)}
+.name,.status,.hud span {background:#0c1546dc;border:1px solid #ffffff55;border-radius:99px;padding:.3em .65em;white-space:nowrap}
+.name,.status {position:absolute;left:50%;transform:translateX(-50%);font-size:clamp(11px,2dvh,18px)}
+.name {bottom:100%;max-width:8em;overflow:hidden;text-overflow:ellipsis}
+.status {bottom:15%;color:#ffe76a;z-index:121}
+.hud,.controls {position:absolute;display:flex;align-items:center;justify-content:space-between;left:3%;width:94%;z-index:122}
+.hud {top:2%;font-size:clamp(11px,min(3.6vw,2.3dvh),20px);font-variant-numeric:tabular-nums}
+.controls {bottom:3%}
+.controls button {touch-action:manipulation;width:27%;height:clamp(44px,10dvh,85px);background:linear-gradient(#5f70ed,#3b35ab);border:2px solid white;border-radius:22px;box-shadow:0 5px #221961;font-size:26px}
+.controls button:active {transform:translateY(4px);background:#fa5479}
+.ranks {width:35%;overflow:auto;padding:1em;font-weight:bold;background:#192749}
+.ranks div {display:flex;align-items:center;gap:.6em;padding:.4em 0;border-bottom:1px solid #ffffff25;font-variant-numeric:tabular-nums}
+.ranks b {color:#ffdb52}
+@media(max-aspect-ratio:1/1){.ranks{font-size:12px;padding:.3em}.ranks div{gap:3px;flex-wrap:wrap}}
+@keyframes skid { 0%,100% {rotate:0deg} 30% {rotate:9deg} 70% {rotate:-8deg} }
+@keyframes jets { to {scale:1 1.4;opacity:.65} }
+@media(prefers-reduced-motion:no-preference) {
+  .kart[data-hit="true"] {animation:skid .35s ease-out}
+  .kart[data-boost="true"]:before,.kart[data-boost="true"]:after {content:"";position:absolute;top:92%;left:18%;height:26%;width:17%;background:linear-gradient(#fff,#50edff,transparent);clip-path:polygon(0 0,100% 0,50% 100%);animation:jets .14s infinite alternate;transform-origin:top}
+  .kart[data-boost="true"]:after {left:65%}
+}
+@media(prefers-reduced-motion:reduce){.kart{transition:none}}

@@ -5,6 +5,7 @@ const PREFIX = "room:";
 const PASS_PREFIX = "pass:";
 
 export type RoomPass = {
+  source?: "toss";
   id: string;
   codeHash: string;
   issuedAt: number;
@@ -70,6 +71,18 @@ export class Registry extends DurableObject {
     await this.ctx.storage.put(PASS_PREFIX + pass.id, pass);
   }
 
+  async issuePaidPass(pass: RoomPass): Promise<boolean> {
+    return this.ctx.storage.transaction(async tx => {
+      const key = PASS_PREFIX + pass.id;
+      const old = await tx.get<RoomPass>(key);
+      if (old) return old.source === "toss" && old.codeHash === pass.codeHash && old.issuedAt === pass.issuedAt &&
+        old.expiresAt > Date.now() && old.redeemedAt === null && old.revokedAt === null;
+      if (pass.expiresAt <= Date.now()) return false;
+      await tx.put(key,pass);
+      return true;
+    });
+  }
+
   async listPasses(): Promise<PublicRoomPass[]> {
     const stored = await this.ctx.storage.list<RoomPass>({ prefix: PASS_PREFIX });
     return [...stored.values()]
@@ -79,7 +92,7 @@ export class Registry extends DurableObject {
   }
 
   /** Registry 한 곳에서 조회·소진을 직렬 처리해 같은 이용권으로 두 방을 만들지 못하게 합니다. */
-  async redeemPass(codeHash: string, now: number, roomCode: string): Promise<boolean> {
+  async redeemPass(codeHash: string, now: number, roomCode: string) {
     return this.ctx.storage.transaction(async storage => {
       const stored = await storage.list<RoomPass>({ prefix: PASS_PREFIX });
       const match = [...stored.entries()].find(([, pass]) => pass.codeHash === codeHash);
@@ -87,7 +100,7 @@ export class Registry extends DurableObject {
       const [key, pass] = match;
       if (pass.expiresAt <= now || pass.redeemedAt !== null || pass.revokedAt !== null) return false;
       await storage.put(key, { ...pass, redeemedAt: now, roomCode });
-      return true;
+      return { id:pass.id, issuedAt:pass.issuedAt, expiresAt:pass.expiresAt, source:pass.source };
     });
   }
 

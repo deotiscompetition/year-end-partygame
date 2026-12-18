@@ -1,7 +1,8 @@
 import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
-import { AVATAR_PALETTE, AVATAR_SIZE, OUTFITS, styleColor, type AvatarBase, type Style } from "@/game/avatar";
+import { AVATAR_PALETTE, AVATAR_SIZE, styleColor, type AvatarBase, type Style } from "@/game/avatar";
 import type { TagFrame } from "@/game/tag";
+import { animal, wardrobe, type Place } from "./TagCostume";
 
 export type Look = { avatar: string | null; avatarBase: AvatarBase };
 export type Runner = {
@@ -10,6 +11,8 @@ export type Runner = {
   y: number;
   lean: number;
   step: number;
+  stride: number;
+  prints: {x:number; y:number; angle:number; at:number}[];
   base?: AvatarBase;
   style: Style;
   avatar: string | null;
@@ -21,7 +24,7 @@ export const WIDTH = 25;
 export const HEIGHT = 21.5;
 export const DEPTH = 0.76;
 export const ORIGIN = 0.8;
-export const sizeFor = (count: number) => count <= 8 ? 1.24 : count <= 18 ? 1.06 : 0.88;
+export const sizeFor = (count: number, personal: boolean) => personal ? 1.24 : count <= 8 ? 0.88 : count <= 18 ? 0.68 : count <= 32 ? 0.48 : count <= 60 ? 0.4 : 0.32;
 
 function oval(ctx: CanvasRenderingContext2D, color: string, x: number, y: number, w: number, h: number, angle = 0) {
   ctx.fillStyle = color;
@@ -68,64 +71,6 @@ export function faceCanvas(avatar: string | null) {
   return canvas;
 }
 
-// 단색 바닥 대신 코트 도안을 평면에 매핑한다. 충돌 범위를 바꾸는 장식물은 없다.
-export function courtMap() {
-  const canvas = document.createElement("canvas");
-  canvas.width = canvas.height = 1024;
-  const ctx = canvas.getContext("2d")!;
-  ctx.translate(512, 512);
-  ctx.scale(1024 / 22, 1024 / 22);
-  const blue = ctx.createLinearGradient(-8, -11, 8, 11);
-  blue.addColorStop(0, "#1966ae");
-  blue.addColorStop(0.6, "#3644a3");
-  blue.addColorStop(1, "#542a96");
-  ctx.fillStyle = blue;
-  ctx.fillRect(-11, -11, 22, 22);
-  for (let x = -11; x < 11; x += 2) {
-    for (let y = -11; y < 11; y += 2) {
-      ctx.fillStyle = (x + y) % 4 ? "#bfeaff0c" : "#00114c14";
-      ctx.beginPath();
-      ctx.roundRect(x + 0.03, y + 0.03, 1.94, 1.94, 0.12);
-      ctx.fill();
-    }
-  }
-  ctx.strokeStyle = "#baf8ff7a";
-  ctx.lineWidth = 0.09;
-  ctx.beginPath();
-  ctx.roundRect(-10.16, -10.16, 20.32, 20.32, 1.3);
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.moveTo(-10.1, 0);
-  ctx.lineTo(-3.15, 0);
-  ctx.moveTo(3.15, 0);
-  ctx.lineTo(10.1, 0);
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.arc(0, 0, 3.15, 0, Math.PI * 2);
-  ctx.stroke();
-  ctx.setLineDash([0.14, 0.24]);
-  ctx.beginPath();
-  ctx.arc(0, 0, 3.52, 0, Math.PI * 2);
-  ctx.stroke();
-  const ink = "#b0faff55";
-  oval(ctx, ink, 0, 0.74, 1.36, 0.97);
-  for (const s of [-1, 1]) {
-    oval(ctx, ink, s * 0.61, -1.09, 0.44, 0.67, s * 0.18);
-    oval(ctx, ink, s * 1.61, -0.28, 0.39, 0.56, s * 0.5);
-  }
-  for (let i = 0; i < 4; i++) {
-    ctx.rotate(Math.PI / 2);
-    ctx.fillStyle = "#c0faff62";
-    for (let j = -1; j <= 1; j++) {
-      ctx.save();
-      ctx.translate(j * 1.4, -9.25);
-      ctx.fill(new Path2D("M-.53 -.35 L0 -.02 L.53 -.35 V.04 L0 .38 L-.53 .04 Z"));
-      ctx.restore();
-    }
-  }
-  return canvas;
-}
-
 export function fallbackCourt(canvas: HTMLCanvasElement, map: HTMLCanvasElement) {
   const ctx = canvas.getContext("2d")!;
   const u = canvas.width / WIDTH;
@@ -148,97 +93,30 @@ export function fallbackCourt(canvas: HTMLCanvasElement, map: HTMLCanvasElement)
   }
 }
 
-// 실제 입체 부품의 중심·크기·회전을 대체 화면에도 그대로 투영한다.
-// 크기는 지름 기준이며 +Y는 머리 쪽, +Z는 카메라 쪽이다.
-type Shape = "round" | "box" | "point" | "skirt" | "star";
 const star = Array.from({ length: 10 }, (_, i) => {
   const radius = i % 2 ? 0.24 : 0.5;
   const a = i * Math.PI / 5;
   return new THREE.Vector2(radius * Math.sin(a), radius * Math.cos(a));
 });
-type Place = (shape: Shape, color: string, x: number, y: number, z: number,
-  width: number, height: number, depth: number, tilt?: number) => void;
-
-function wardrobe(r: Runner, color: string, place: Place) {
-  const { clothes, hat, item } = r.style;
-  const cream = "#fff5d9";
-  const gold = "#ffbd21";
-  const pink = "#ff5483";
-  const navy = "#244a9b";
-  if (clothes === "tee") {
-    place("box", color, 0, -0.91, -0.15, 0.99, 0.58, 0.73);
-    place("box", cream, 0, -1.12, 0.23, 0.95, 0.09, 0.07);
-    place("star", cream, 0, -0.89, 0.27, 0.42, 0.42, 0.07);
-  } else if (clothes === "overalls") {
-    place("box", cream, 0, -0.83, 0.1, 0.96, 0.36, 0.16);
-    place("box", color, 0, -1.07, 0.14, 1.04, 0.44, 0.28);
-    for (const s of [-1, 1]) {
-      place("box", color, s * 0.3, -0.79, 0.27, 0.16, 0.47, 0.1, s * -0.14);
-      place("round", gold, s * 0.28, -0.92, 0.35, 0.145, 0.145, 0.09);
-    }
-    place("box", navy, 0, -1.08, 0.3, 0.39, 0.23, 0.08);
-  } else if (clothes === "dress") {
-    place("skirt", color, 0, -0.98, -0.15, 1.5, 0.66, 1.05);
-    place("round", cream, 0, -1.28, -0.12, 1.54, 0.13, 1.09);
-    for (const s of [-1, 1]) place("round", cream, s * 0.15, -0.84, 0.35, 0.31, 0.22, 0.13, s * 0.35);
-    place("round", pink, 0, -0.84, 0.43, 0.16, 0.16, 0.11);
-  }
-  if (hat === "cap") {
-    place("round", color, 0, 0.86, 0.32, 1.04, 0.79, 0.82);
-    place("round", cream, 0, 0.94, 0.72, 0.28, 0.28, 0.08);
-    place("round", color, 0.11, 0.71, 0.75, 1.23, 0.18, 0.6);
-    place("round", navy, 0, 1.26, 0.34, 0.19, 0.12, 0.18);
-  } else if (hat === "crown") {
-    place("box", gold, 0, 0.84, 0.47, 1.05, 0.32, 0.48);
-    for (const s of [-1, 0, 1]) {
-      const h = s ? 0.42 : 0.6;
-      place("point", gold, s * 0.39, 0.9 + h / 2, 0.49, 0.47, h, 0.36, -s * 0.34);
-      place("round", cream, s * 0.46, 0.9 + h, 0.5, 0.14, 0.14, 0.14);
-    }
-    place("round", "#ee235d", 0, 0.92, 0.73, 0.25, 0.27, 0.12);
-  } else if (hat === "party") {
-    place("point", color, 0, 1.15, 0.44, 0.9, 0.97, 0.85);
-    place("round", cream, 0, 0.82, 0.44, 0.85, 0.18, 0.85);
-    place("round", cream, 0, 1.13, 0.44, 0.58, 0.18, 0.58);
-    place("round", gold, 0, 1.59, 0.44, 0.3, 0.3, 0.3);
-  }
-  if (item === "none") return;
-
-  // 오른손이 움직이는 높이와 깊이에 맞춰 손잡이와 끝부분을 함께 움직인다.
-  const lift = r.step * 0.15;
-  const z = 0.28 + r.step * 0.17;
-  if (item === "hammer") {
-    place("box", "#b86322", 0.98, -0.5 + lift, z, 0.155, 1.08, 0.155, -0.38);
-    place("box", "#ef364a", 1.16, -0.02 + lift, z, 0.82, 0.44, 0.45, -0.38);
-    for (const s of [-1, 1]) {
-      place("box", gold, 1.16 + s * 0.36, -0.02 - s * 0.145 + lift, z, 0.16, 0.49, 0.5, -0.38);
-    }
-    place("star", gold, 1.16, -0.02 + lift, z + 0.26, 0.34, 0.34, 0.06, -0.38);
-  } else if (item === "flower") {
-    place("box", "#2eba5e", 0.99, -0.46 + lift, z, 0.105, 1.04, 0.1, -0.39);
-    place("round", "#73ef60", 1.22, -0.48 + lift, z, 0.44, 0.2, 0.17, 0.52);
-    for (let i = 0; i < 5; i++) {
-      const a = 2 * Math.PI * i / 5;
-      place("round", pink, 1.2 + Math.sin(a) * 0.26, lift + Math.cos(a) * 0.26, z, 0.37, 0.4, 0.29);
-    }
-    place("round", "#ffe140", 1.2, lift, z + 0.17, 0.37, 0.37, 0.2);
-  } else {
-    place("point", "#f49b44", 1, -0.55 + lift, z, 0.51, 0.92, 0.52, Math.PI - 0.37);
-    place("round", cream, 1.15, -0.15 + lift, z, 0.62, 0.35, 0.6);
-    place("round", "#ff88af", 1.2, 0.15 + lift, z, 0.51, 0.49, 0.5);
-    place("round", "#ff234a", 1.28, 0.39 + lift, z, 0.18, 0.18, 0.2);
-  }
-  place("round", "#ffe2c9", 0.81, -0.82 + lift, z + 0.08, 0.32, 0.33, 0.31);
-}
-
-function flatParts(ctx: CanvasRenderingContext2D): Place {
+function flatParts(ctx: CanvasRenderingContext2D, face: HTMLCanvasElement): Place {
   return (shape, color, x, y, _z, w, h, _depth, tilt = 0) => {
     ctx.save();
     ctx.translate(x, -y);
     ctx.rotate(-tilt);
     ctx.fillStyle = color;
     ctx.beginPath();
-    if (shape === "round") ctx.ellipse(0, 0, w / 2, h / 2, 0, 0, 2 * Math.PI);
+    if (shape === "hood") {
+      ctx.roundRect(-w / 2, -h / 2, w, h, 0.69);
+      ctx.fill();
+      ctx.drawImage(face, -0.64, -0.42, 1.28, 1.01);
+      ctx.restore();
+      return;
+    }
+    if (shape === "ring") {
+      ctx.ellipse(0, 0, w / 2, h / 2, 0, 0, 2 * Math.PI);
+      ctx.moveTo(w * 0.28, 0);
+      ctx.ellipse(0, 0, w * 0.28, h * 0.28, 0, 0, 2 * Math.PI, true);
+    } else if (shape === "round") ctx.ellipse(0, 0, w / 2, h / 2, 0, 0, 2 * Math.PI);
     else if (shape === "box") ctx.roundRect(-w / 2, -h / 2, w, h, Math.min(w, h) * 0.12);
     else if (shape === "star") {
       for (const p of star) ctx.lineTo(p.x * w, -p.y * h);
@@ -255,54 +133,20 @@ function flatParts(ctx: CanvasRenderingContext2D): Place {
 }
 
 export function fallbackRunner(ctx: CanvasRenderingContext2D, r: Runner) {
-  const { color: fur, accent } = OUTFITS[r.style.suit];
   const color = styleColor(r.style);
-  const bounce = Math.abs(r.step) * 0.12;
+  const bounce = Math.abs(r.step) * 0.2;
   oval(ctx, "#0a0c4188", 0, 0, 0.88, 0.38);
   ctx.translate(0, -1.05 - bounce);
   ctx.rotate(r.lean);
-  if (r.style.suit === "cat" || r.style.suit === "dino") {
-    oval(ctx, fur, 0.7, 0.85, 0.5, 0.17, -0.53);
-    oval(ctx, r.style.suit === "cat" ? "#fff5d9" : accent, 1.06, 0.6, 0.13, 0.15);
-  }
   oval(ctx, color, 0, 0.76, 0.52, 0.57);
   if (r.style.clothes === "basic") oval(ctx, "#fff4d4", 0, 0.86, 0.31, 0.32);
   for (const s of [-1, 1]) {
     oval(ctx, color, 0.6 * s, 0.74 + s * r.step * 0.22, 0.2, 0.31, -s * 0.48);
     oval(ctx, color, 0.29 * s, 1.26 - s * r.step * 0.21, 0.25, 0.23);
-    ctx.save();
-    ctx.scale(s, 1);
-    if (r.style.suit === "cat") {
-      ctx.fillStyle = fur;
-      ctx.fill(new Path2D("M.17 -.5 L.73 -1.18 L.84 -.24 Z"));
-      ctx.fillStyle = accent;
-      ctx.fill(new Path2D("M.38 -.55 L.67 -.95 L.72 -.48 Z"));
-    } else if (r.style.suit !== "dino") {
-      const bunny = r.style.suit === "bunny";
-      const x = bunny ? 0.42 : 0.63;
-      const y = bunny ? -0.96 : -0.62;
-      oval(ctx, fur, x, y, bunny ? 0.22 : 0.34, bunny ? 0.6 : 0.34, 0.19);
-      oval(ctx, accent, x, y, bunny ? 0.11 : 0.2, bunny ? 0.46 : 0.2, 0.19);
-    }
-    ctx.restore();
   }
-  if (r.style.suit === "dino") {
-    for (let i = 0; i < 4; i++) oval(ctx, accent, 0.89 * Math.sin(i * 0.5), -0.78 * Math.cos(i * 0.5), 0.23, 0.27);
-  }
-  ctx.fillStyle = fur;
-  ctx.beginPath();
-  ctx.roundRect(-0.86, -0.74, 1.72, 1.48, 0.69);
-  ctx.fill();
-  ctx.drawImage(r.face, -0.64, -0.42, 1.28, 1.01);
-  for (const s of [-1, 1]) {
-    if (r.style.suit === "cat") {
-      for (const y of [-0.08, 0.14]) oval(ctx, "#124b68", s * 0.75, y, 0.095, 0.044);
-    } else if (r.style.suit === "dino") {
-      oval(ctx, "#364212", s * 0.23, -0.59, 0.06, 0.07);
-      for (const x of [0.15, 0.42]) oval(ctx, "#fff5d9", s * x, -0.4, 0.095, 0.12);
-    }
-  }
-  wardrobe(r, color, flatParts(ctx));
+  const place = flatParts(ctx, r.face);
+  animal(r.style.suit, r.step, place);
+  wardrobe(r.style, color, r.step, place);
 }
 
 export function createScene(canvas: HTMLCanvasElement, map: HTMLCanvasElement) {
@@ -326,6 +170,7 @@ export function createScene(canvas: HTMLCanvasElement, map: HTMLCanvasElement) {
   const ball = new THREE.SphereGeometry(1, 14, 10);
   const cone = new THREE.ConeGeometry(1, 1, 12);
   const skirt = new THREE.CylinderGeometry(0.25, 0.5, 1, 18);
+  const ring = new THREE.TorusGeometry(0.39, 0.11, 8, 24);
   const badge = new THREE.ExtrudeGeometry(new THREE.Shape(star), { depth: 1, bevelEnabled: false }).translate(0, 0, -0.5);
   const plane = new THREE.PlaneGeometry();
   const paint = new THREE.MeshPhongMaterial({ shininess: 22, specular: 0x454054 });
@@ -379,9 +224,11 @@ export function createScene(canvas: HTMLCanvasElement, map: HTMLCanvasElement) {
   let parts: THREE.InstancedMesh[] = [];
   // 부품을 도형별로 묶어 의상 조합 수와 무관하게 드로 호출 수를 유지한다.
   const accessory: Place = (shape, color, x, y, z, w, h, d, tilt) => {
-    const [, soft, spikes, , boxes, skirts, stars] = parts;
+    const [hood, soft, spikes, , boxes, skirts, stars, rings] = parts;
     if (shape === "round") part(soft, color, x, y, z, w / 2, h / 2, d / 2, tilt);
     else if (shape === "point") part(spikes, color, x, y, z, w / 2, h, d / 2, tilt);
+    else if (shape === "hood") part(hood, color, x, y, z, w, h, d, tilt);
+    else if (shape === "ring") part(rings, color, x, y, z, w, h, d, tilt);
     else part(shape === "star" ? stars : shape === "skirt" ? skirts : boxes, color, x, y, z, w, h, d, tilt);
   };
   const faces = new Map<string, THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>>();
@@ -418,23 +265,30 @@ export function createScene(canvas: HTMLCanvasElement, map: HTMLCanvasElement) {
       mesh.dispose();
     }
   }
-  function draw(runners: Runner[]) {
+  function draw(runners: Runner[], zoom: number, x: number, y: number) {
+    for (const surface of [court, base, edge]) {
+      surface.position.set(-x, 0, -y);
+      surface.scale.x = zoom * (surface === court ? 22 : 1);
+      if (surface === court) surface.scale.y = 22 * zoom;
+      else surface.scale.z = zoom;
+    }
     if (runners.length > capacity) {
       release(parts);
       capacity = Math.max(48, runners.length * 2);
+      // 한 명이 쓸 수 있는 최대 부품 수에는 동물과 옷, 모자, 손 소품을 모두 포함한다.
       parts = [
-        batch(rounded, capacity), batch(ball, capacity * 40), batch(cone, capacity * 8),
-        batch(ball, capacity, shadow), batch(block, capacity * 12), batch(skirt, capacity), batch(badge, capacity * 2),
+        batch(rounded, capacity), batch(ball, capacity * 48), batch(cone, capacity * 16),
+        batch(ball, capacity, shadow), batch(block, capacity * 18), batch(skirt, capacity * 4),
+        batch(badge, capacity * 4), batch(ring, capacity * 3),
       ];
     }
     for (const mesh of parts) mesh.count = 0;
-    const [hood, soft, spikes, shadows] = parts;
-    const size = sizeFor(runners.length);
+    const [, soft, , shadows] = parts;
+    const size = sizeFor(runners.length, zoom > 1);
     for (const face of faces.values()) face.visible = false;
     for (const r of runners) {
-      const { color: fur, accent } = OUTFITS[r.style.suit];
       const color = styleColor(r.style);
-      const bounce = Math.abs(r.step) * 0.12;
+      const bounce = Math.abs(r.step) * 0.2;
       parent.matrix.identity();
       part(shadows, "#ffffff", r.x, 0.025, r.y, 0.9 * size, 0.02, 0.53 * size);
       // 로컬 +Z는 카메라 쪽. 손발을 반대로 흔들면서 상체만 이동 방향으로 기울인다.
@@ -444,38 +298,14 @@ export function createScene(canvas: HTMLCanvasElement, map: HTMLCanvasElement) {
       parent.updateMatrix();
       part(soft, color, 0, -0.76, -0.39, 0.52, 0.57, 0.48);
       if (r.style.clothes === "basic") part(soft, "#fff5d9", 0, -0.84, 0.015, 0.31, 0.33, 0.15);
-      part(hood, fur, 0, 0, 0, 1.77, 1.49, 1.31);
       for (const s of [-1, 1]) {
         const swing = s * r.step;
         part(soft, color, s * 0.59, -0.75 + swing * 0.15, -0.23 + swing * 0.35, 0.205, 0.38, 0.21, s * 0.52, -swing);
-        part(soft, color, s * 0.28, -1.18 - swing * 0.16, -0.56 - swing * 0.32, 0.245, 0.34, 0.28, s * 0.14, swing);
-        part(soft, "#fff4de", s * 0.28, -1.35 - swing * 0.16, -0.41 - swing * 0.32, 0.24, 0.115, 0.21);
-        if (r.style.suit === "cat") {
-          part(spikes, color, s * 0.57, 0.8, 0, 0.41, 0.88, 0.36, -s * 0.33);
-          part(spikes, accent, s * 0.59, 0.83, 0.175, 0.23, 0.54, 0.2, -s * 0.33);
-          for (const y of [-0.14, 0.08]) part(soft, "#124b68", s * 0.74, y, 0.46, 0.14, 0.047, 0.075, s * y, 0);
-        } else if (r.style.suit === "bunny") {
-          const tilt = -s * 0.2 + r.step * 0.12;
-          part(soft, fur, s * 0.43, 0.98, -0.05, 0.24, 0.63, 0.22, tilt);
-          part(soft, accent, s * 0.43, 1.01, 0.13, 0.125, 0.46, 0.085, tilt);
-        } else if (r.style.suit === "bear") {
-          part(soft, fur, s * 0.68, 0.65, 0, 0.355, 0.36, 0.26);
-          part(soft, accent, s * 0.68, 0.65, 0.2, 0.21, 0.21, 0.09);
-        } else {
-          part(soft, "#364212", s * 0.23, 0.58, 0.47, 0.075, 0.085, 0.075);
-          for (const x of [0.15, 0.42]) part(soft, "#fffce2", s * x, 0.41, 0.68, 0.1, 0.125, 0.09);
-        }
+        part(soft, color, s * 0.28, -1.18 - swing * 0.24, -0.56 - swing * 0.45, 0.245, 0.34, 0.28, s * 0.14, swing);
+        part(soft, "#fff4de", s * 0.28, -1.35 - swing * 0.24, -0.41 - swing * 0.45, 0.24, 0.115, 0.21);
       }
-      if (r.style.suit === "dino") {
-        for (let i = 0; i < 4; i++) {
-          part(soft, accent, 0.87 * Math.sin(i * 0.5), 0.77 * Math.cos(i * 0.5), -0.1, 0.23, 0.27, 0.19, -i * 0.5);
-        }
-      }
-      if (r.style.suit === "cat" || r.style.suit === "dino") {
-        part(soft, fur, 0.71, -0.85, -0.61, 0.52, 0.16, 0.16, 0.52);
-        part(soft, r.style.suit === "cat" ? "#fff5d9" : accent, 1.08, -0.61, -0.61, 0.145, 0.18, 0.15, -0.44);
-      }
-      wardrobe(r, color, accessory);
+      animal(r.style.suit, r.step, accessory);
+      wardrobe(r.style, color, r.step, accessory);
       drawFace(r);
     }
     for (const [id, face] of faces) if (!face.visible) removeFace(id);
@@ -491,7 +321,7 @@ export function createScene(canvas: HTMLCanvasElement, map: HTMLCanvasElement) {
     dispose() {
       for (const id of faces.keys()) removeFace(id);
       release([...parts, edge, base]);
-      for (const item of [rounded, slab, block, ball, cone, skirt, badge, plane, shadow, paint, surface, enamel, renderer]) item.dispose();
+      for (const item of [rounded, slab, block, ball, cone, skirt, badge, ring, plane, shadow, paint, surface, enamel, renderer]) item.dispose();
     },
   };
 }

@@ -11,8 +11,7 @@
     "not_found_handling": "404-page",
     "run_worker_first": ["/api/*"]
   },
-  // ROOM_IDLE_MINUTES: 이 시간 동안 관리자 조작·입장·게임 입력이 없으면 방을 닫고 데이터를 지웁니다.
-  // ROOM_PLAYED_IDLE_MINUTES: 게임 기록이 있는 방에 대신 적용합니다.
+  // 이전 배포와의 호환을 위해 기존 변수를 유지합니다. 신규 방 종료 시각은 개설 시 서버에서 고정합니다.
   "vars": { "ENVIRONMENT": "production", "ROOM_IDLE_MINUTES": "10", "ROOM_PLAYED_IDLE_MINUTES": "60" },
   // 방 하나가 Durable Object 하나입니다. 무료 플랜에서도 쓸 수 있는 SQLite 저장소를 사용합니다.
   "durable_objects": {

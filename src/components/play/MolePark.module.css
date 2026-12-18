@@ -36,12 +36,13 @@
   position: absolute;
   width: 45%;
   aspect-ratio: .67;
-  right: 3%;
+  right: 5%;
   bottom: 26%;
   transform-origin: 50% 93%;
   transform: rotate(26deg);
   filter: drop-shadow(.35cqw .8cqw .45cqw #53144466);
 }
+.player[data-suit="cat"] .mallet, .player[data-suit="bear"] .mallet { right: 3%; }
 .player[data-suit="bunny"] .mallet, .player[data-suit="dino"] .mallet { right: 9%; }
 .player .mallet::after {
   content: ""; position: absolute; inset: 82% 33% -1%;
@@ -49,8 +50,10 @@
   border-radius: 50%;
 }
 .player[data-equipped="true"] .mallet {
-  right: 51%; transform: rotate(-18deg);
+  right: 53%; transform: rotate(-18deg);
 }
+.player[data-equipped="true"][data-suit="cat"] .mallet,
+.player[data-equipped="true"][data-suit="bear"] .mallet { right: 51%; }
 .player[data-equipped="true"] .swing .mallet { animation-name: leftSwing; }
 .player[data-equipped="true"][data-suit="bunny"] .mallet,
 .player[data-equipped="true"][data-suit="dino"] .mallet { right: 56%; }
