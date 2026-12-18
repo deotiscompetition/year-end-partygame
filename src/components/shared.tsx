@@ -1,4 +1,5 @@
 "use client";
+import { isArena } from "@/game/engine";
 
 import {
   ArrowLeftRight, Brain, Calculator, Footprints, Grid3x3, Hammer, Keyboard, LockKeyhole, MoveHorizontal, Music, Palette, Piano, Pointer, Scale, Scissors, Thermometer, Vibrate, X, Zap,
@@ -51,10 +52,24 @@ const atlas = [
 export function GameArt({ game, compact = false, screen = false }: { game: GameDef; compact?: boolean; screen?: boolean }) {
   const position = artPositions[game.id];
   const tile = atlas.indexOf(game.id);
-  if (!position && tile < 0 && game.kind !== "tag") {
+  if (!position && tile < 0 && !isArena(game.kind)) {
     return <GameIcon name={game.icon} className={compact ? "size-6 shrink-0 text-gold" : screen ? "size-48 text-gold" : "size-20 text-gold"} />;
   }
   const size = compact ? "w-14 shrink-0 rounded-lg" : screen ? "w-[36%] rounded-3xl" : "w-[min(65vw,33dvh)] rounded-2xl";
+  if (game.kind === "wall" || game.kind === "lava" || game.kind === "zombie") {
+    const theme = {
+      wall: ["#57e9ff", "#364bc6", "right top"],
+      lava: ["#ffc043", "#d3224d", "left bottom"],
+      zombie: ["#adff69", "#266753", "right bottom"],
+    }[game.kind];
+    return <span aria-hidden className={`block overflow-hidden ${size}`} style={{
+      aspectRatio:"3/2", background:`repeating-linear-gradient(135deg,#fff2 0 6%,transparent 6% 12%),linear-gradient(${theme[0]},${theme[1]})`
+    }}><span className="mx-auto block h-full aspect-square" style={{backgroundImage:"url(/tag-suits.png)",backgroundSize:"200% 200%", backgroundPosition:theme[2]}} /></span>;
+  }
+  if (game.kind === "water" || game.kind === "drive") return <span aria-hidden className={`block ${size}`} style={{
+    aspectRatio: "2", backgroundImage: "url(/water-drive.webp)", backgroundSize: "100% 200%",
+    backgroundPosition: game.kind === "water" ? "center top" : "center bottom",
+  }} />;
   if (tile >= 0) return <span aria-hidden className={`block ${size}`} style={{
     aspectRatio: "3/2", backgroundImage: "url(/game-atlas.webp)", backgroundSize: "400% 400%",
     backgroundPosition: `${tile % 4 * 100 / 3}% ${Math.floor(tile / 4) * 100 / 3}%`,
@@ -81,7 +96,7 @@ export function QrImage({ value, size, label }: { value: string; size: number; l
 
 /** 방이 닫혔거나 재접속을 멈춘 화면. 다시 연결은 사용자가 눌렀을 때만 시도합니다. */
 export function ConnectionEnded({ ended, onRetry }: { ended: "closed" | "lost"; onRetry: () => void }) {
-  if (ended === "closed") return <Notice title="방이 닫혔어요">사용하지 않거나 관리자가 닫은 방이에요.</Notice>;
+  if (ended === "closed") return <Notice title="방이 닫혔어요">이용 시간이 끝났거나 관리자가 닫은 방이에요.</Notice>;
   return (
     <Notice title="연결이 끊겼어요">
       <button onClick={onRetry} className="mt-2 rounded-lg bg-gold px-5 py-2 font-bold text-night">다시 연결</button>

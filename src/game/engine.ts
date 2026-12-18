@@ -1,6 +1,9 @@
 // 서버(Worker)와 폰이 함께 쓰는 순수 게임 규칙입니다. 같은 입력이면 양쪽 결과가 항상 같아야 합니다.
 
-export type GameKind = "counter" | "quiz" | "race" | "gauge" | "reflex" | "memory" | "updown" | "typing" | "rhythm" | "tag";
+export type GameKind = "counter" | "quiz" | "race" | "gauge" | "reflex" | "memory" | "updown" | "typing" | "rhythm" | "tag" | "water" | "drive" | "wall" | "lava" | "zombie";
+
+export const arenas = ["tag", "water", "drive", "wall", "lava", "zombie"];
+export const isArena = (id?: string | null) => !!id && arenas.includes(id);
 
 export type GameDef = {
   id: string;

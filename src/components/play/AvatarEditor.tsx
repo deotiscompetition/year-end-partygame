@@ -1,18 +1,11 @@
 "use client";
 
 import { useRef, useState, type PointerEvent } from "react";
+import { expressions } from "@/game/expressions";
 import { AvatarArt, FacePaint } from "@/components/AvatarArt";
-import { AVATAR_PALETTE, AVATAR_SIZE, BLANK_AVATAR, decodeStyle, encodeStyle, styleColor, type Style, type AvatarBase } from "@/game/avatar";
+import { AVATAR_PALETTE, AVATAR_SIZE, BLANK_AVATAR, decodeStyle, encodeStyle, styleColor, STYLE_LABELS, type AvatarBase } from "@/game/avatar";
 
 const tabs = { suit: "동물", clothes: "옷", hat: "모자", color: "색상", item: "아이템", face: "얼굴" };
-const choices = {
-  suit: { cat: "고양이", bunny: "토끼", bear: "곰", dino: "공룡" },
-  clothes: { basic: "기본", tee: "별 티셔츠", overalls: "멜빵바지", dress: "원피스" },
-  hat: { none: "벗기", cap: "볼캡", crown: "왕관", party: "고깔모자" },
-  color: { default: "기본색", red: "코랄", blue: "파랑", purple: "보라", yellow: "노랑", mint: "민트" },
-  item: { none: "빈손", hammer: "망치", flower: "꽃", icecream: "아이스크림" },
-} satisfies { [K in keyof Style]: Record<Style[K], string> };
-
 type Point = { x: number; y: number };
 
 export function AvatarEditor({ avatar, avatarBase, connected, onSave, onClose }: {
@@ -50,7 +43,7 @@ export function AvatarEditor({ avatar, avatarBase, connected, onSave, onClose }:
   }
 
   return (
-    <section className="mx-auto flex h-full w-full max-w-sm flex-col gap-3 overflow-y-auto p-4">
+    <section className="mx-auto flex h-full w-full max-w-md flex-col gap-2 overflow-y-auto p-3">
       <div className="flex items-center justify-between gap-2">
         <h1 className="text-xl font-black">내 캐릭터 꾸미기</h1>
         <button type="button" className="rounded-lg border border-line px-3 py-2" onClick={onClose}>닫기</button>
@@ -58,7 +51,7 @@ export function AvatarEditor({ avatar, avatarBase, connected, onSave, onClose }:
       {tab !== "face" && (
         <div className="relative flex shrink-0 justify-center overflow-hidden rounded-3xl border border-indigo-400/35 bg-[radial-gradient(ellipse_at_center,#7958bb,#24235e_70%,#191934)] py-3">
           <span className="absolute bottom-[6%] h-[12%] w-[48%] rounded-[50%] border-2 border-cyan-200/70 bg-cyan-300/30 shadow-[0_5px_0_#3431a6,0_0_25px_#62efff77]" />
-          <AvatarArt avatar={nextAvatar} base={base} className="size-[min(57vw,32dvh,244px)] drop-shadow-xl" />
+          <AvatarArt avatar={nextAvatar} base={base} className="size-[min(52vw,27dvh,226px)] drop-shadow-xl" />
         </div>
       )}
       <div className="grid shrink-0 grid-cols-6 gap-1 rounded-xl bg-panel p-1" role="group" aria-label="꾸미기 종류">
@@ -67,14 +60,15 @@ export function AvatarEditor({ avatar, avatarBase, connected, onSave, onClose }:
             className="rounded-lg py-3 text-xs font-bold aria-pressed:bg-gold aria-pressed:text-night">{tabs[key]}</button>
         ))}
       </div>
+      <div key={tab} className="flex min-h-32 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain px-1 py-1">
       {tab !== "face" ? (
-        <div className={tab === "color" ? "grid grid-cols-3 gap-2" : "grid grid-cols-4 gap-1.5"} role="group" aria-label={tabs[tab] + " 선택"}>
-          {Object.entries(choices[tab]).map(([key, label]) => {
+        <div className="grid grid-cols-4 gap-1.5" role="group" aria-label={tabs[tab] + " 선택"}>
+          {Object.entries(STYLE_LABELS[tab]).map(([key, label]) => {
             const preview = { ...style, [tab]: key };
             return (
               <button key={key} type="button" aria-pressed={style[tab] === key}
                 onClick={() => { setBase(encodeStyle(preview)); setRequested(undefined); }}
-                className="flex flex-col items-center justify-center rounded-xl border border-line bg-panel px-0.5 py-2 text-xs font-bold aria-pressed:border-gold aria-pressed:bg-gold/10 aria-pressed:text-gold">
+                className="flex flex-col items-center justify-center rounded-xl border border-line bg-panel px-0.5 py-1.5 text-[11px] break-keep font-bold aria-pressed:border-gold aria-pressed:bg-gold/10 aria-pressed:text-gold">
                 {tab === "color" ? <span className="mb-1 size-8 rounded-full border-2 border-white/40" style={{ background: styleColor(preview) }} />
                   : <AvatarArt base={encodeStyle(preview)} avatar={nextAvatar} className="aspect-square w-full" />}
                 {label}
@@ -104,14 +98,27 @@ export function AvatarEditor({ avatar, avatarBase, connected, onSave, onClose }:
         <button type="button" aria-pressed={ink === 0} onClick={() => setInk(0)}
           className="rounded-lg border border-line px-2 text-sm aria-pressed:bg-panel">지우개</button>
       </div>
+      <div className="grid grid-cols-4 gap-1.5" role="group" aria-label="표정 선택">
+        {expressions.map(({ name, drawing: preset }) => (
+          <button type="button" key={name} aria-pressed={drawing === preset}
+            className="rounded-xl border border-line bg-panel p-1 text-xs aria-pressed:border-gold aria-pressed:text-gold"
+            onClick={() => { setDrawing(preset); setRequested(undefined); }}>
+            <span className="relative mx-auto block aspect-square w-12 rounded-full bg-[#ffe3c4]">
+              <FacePaint avatar={preset} />
+            </span>
+            {name}
+          </button>
+        ))}
+      </div>
       </>}
+      </div>
       <div className="sticky bottom-0 flex gap-2 bg-night py-1">
         {tab === "face" && <button type="button" className="rounded-lg border border-line px-3" onClick={() => { setDrawing(BLANK_AVATAR); setRequested(undefined); }}>기본 표정</button>}
         <button type="button" className="flex-1 rounded-lg bg-gold py-3 font-bold text-night disabled:opacity-50"
           disabled={!connected || (nextAvatar === avatar && base === avatarBase)}
           onClick={() => { if (onSave(nextAvatar, base)) setRequested({ face: nextAvatar, suit: base }); }}>캐릭터 저장</button>
       </div>
-      <p role="status" className="min-h-5 text-center text-sm text-mist">
+      <p role="status" className="shrink-0 text-center text-xs text-mist">
         {requested !== undefined && (requested.face === avatar && requested.suit === avatarBase ? "저장했어요. 모든 게임과 전광판에 반영돼요." : "저장 요청을 보냈어요.")}
       </p>
     </section>

@@ -38,8 +38,9 @@ export default function IntroPage() {
             <p className="max-w-3xl text-base leading-8 text-mist sm:text-lg">{site.description}</p>
             <div className="flex flex-wrap gap-3">
               <a href="/backstage/" className="inline-flex items-center gap-2 rounded-xl bg-gold px-5 py-3 font-black text-night">
-                무료로 방 만들기 <ArrowRight aria-hidden className="size-5" />
+                10분 무료로 방 만들기 <ArrowRight aria-hidden className="size-5" />
               </a>
+              <a href="/backstage/#day-pass" className="rounded-xl border border-cyan-300 px-5 py-3 font-bold text-cyan-200">1일권 1,000원 · 승인 후 24시간</a>
               {site.coffeeProfile && (
                 <a href="/api/coffee" target="_blank" rel="noopener noreferrer" className="rounded-xl border border-gold px-5 py-3 font-bold text-gold">
                   ☕ {site.coffeeLabel}

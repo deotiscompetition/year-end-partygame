@@ -1,4 +1,5 @@
 "use client";
+import { isArena } from "@/game/engine";
 
 import { useSearchParams } from "next/navigation";
 import { useState, useSyncExternalStore, type FormEvent } from "react";
@@ -131,7 +132,7 @@ export function PlayRoom() {
           </div>
         )}
         {(!editingAvatar || !canEditAvatar) && (
-          stage.phase === "playing" && stageGame(stage)?.kind === "tag" ?
+          stage.phase === "playing" && isArena(stageGame(stage)?.kind) ?
             <TagGame looks={tagLooks} frame={tag} playerId={personal.playerId} send={send} end={stage.phaseEndsAt} offset={offset} /> :
           <Phase stage={stage} personal={personal} live={live?.startedAt === stage.startedAt ? live : null} offset={offset} send={send} motionReady={motionReady} onMotionReady={() => setMotionReady(true)} />
         )}
