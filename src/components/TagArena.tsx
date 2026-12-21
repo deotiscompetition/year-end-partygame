@@ -7,7 +7,7 @@ import {
   WIDTH, HEIGHT, DEPTH, ORIGIN, createScene, faceCanvas, fallbackCourt, fallbackRunner,
   sizeFor, type Look, type Runner,
 } from "./TagScene";
-import { TAG_EDGE, type TagFrame } from "@/game/tag";
+import { tagDestination, tagSpeed, TAG_EDGE, type TagFrame } from "@/game/tag";
 import { areaAt, courtMap, drawLocator } from "./TagMap";
 import { drawFieldItems, drawPlayerEffects } from "./TagEffects";
 
@@ -101,7 +101,10 @@ function drawOverlay(ctx: CanvasRenderingContext2D, runners: Runner[], playerId:
   }
 }
 
-function mountArena(board: HTMLDivElement, read: () => Props, playing: boolean) {
+const FRAME_MS = 80;
+type MotionRunner = Runner & { remaining:number; cx:number; cy:number; gait:number; wasRunning:boolean };
+
+function mountArena(board: HTMLDivElement, read: () => Props, playing: boolean, input: {x:number;y:number}) {
   const [floor, canvas, overlay] = board.querySelectorAll("canvas");
   const map = courtMap();
   floor.hidden = true;
@@ -148,16 +151,20 @@ function mountArena(board: HTMLDivElement, read: () => Props, playing: boolean) 
   observer.observe(host);
   resize();
   const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
-  let previous = new Map<string, Runner>();
+  let previous = new Map<string, MotionRunner>();
   let lastFrame: TagFrame | null = null;
   let lastLooks: Props["looks"];
-  let runners: Runner[] = [];
+  let received = 0;
+  let runners: MotionRunner[] = [];
+  const visible: Runner[] = [];
   let last = performance.now();
   let animation = 0;
   let focus: {x:number;y:number} | undefined;
   function tick(now: number) {
     const { frame, playerId, looks } = read();
-    if (frame !== lastFrame || looks !== lastLooks) {
+    const fresh = frame !== lastFrame;
+    if (fresh) received = now;
+    if (fresh || looks !== lastLooks) {
       lastLooks = looks;
       lastFrame = frame;
       const priority = (r: Runner) => r.player.id === playerId ? 2 : Number(r.player.it);
@@ -167,7 +174,7 @@ function mountArena(board: HTMLDivElement, read: () => Props, playing: boolean) 
         const avatar = look?.avatar ?? null;
         const base = look?.avatarBase;
         if (!r) return {
-          player, x: player.x, y: player.y, lean: 0, step: 0, stride: 0, prints: [],
+          player, x: player.x, y: player.y, wasRunning:false, remaining:0, cx:0, cy:0, gait:0, yaw:0, lean: 0, step: 0, stride: 0, prints: [],
           base, style: decodeStyle(base), avatar, face: faceCanvas(avatar),
         };
         if (r.avatar !== avatar) r.face = faceCanvas(avatar);
@@ -181,20 +188,56 @@ function mountArena(board: HTMLDivElement, read: () => Props, playing: boolean) 
       }).sort((a, b) => priority(a) - priority(b));
       previous = new Map(runners.map(r => [r.player.id, r]));
     }
-    // 서버 프레임 사이만 보간하고 이동이나 술래 교대를 예측하지 않는다.
-    const blend = 1 - Math.exp(-Math.max(0, now - last) / 65);
+    const dt = Math.min(100, Math.max(1, now - last));
     last = now;
     for (const r of runners) {
-      const dx = r.player.x - r.x;
-      const dy = r.player.y - r.y;
-      r.x += dx * blend;
-      r.y += dy * blend;
-      r.lean = reduced.matches ? 0 : Math.max(-0.23, Math.min(0.23, dx * 0.32));
+      const p = r.player;
+      const local = p.id === playerId;
+      const mx = local ? input.x : 0, my = local ? input.y : 0;
+      const running = !!(mx || my);
+      const speed = tagSpeed(p.it, p.speedMs > 0, p.slowMs > 0) * (p.dashMs > 3850 ? 1.9 : 1);
+      const gap = Math.hypot(p.x - r.x, p.y - r.y);
+      const reset = gap > 5 || !!p.freezeMs || now - received > 320;
+      const stopped = r.wasRunning && !running;
+      r.wasRunning = running;
+      // 손을 놓은 순간에는 직전 패킷으로 되감지 않고 다음 좌표부터 정지 오차를 보정한다.
+      if (stopped) {
+        r.remaining = 0;
+      } else if (fresh) {
+        // 서버 좌표와 오차를 프레임 전체에 나눠 반영해 매 패킷마다 속도가 출렁이지 않게 한다.
+        r.remaining = FRAME_MS;
+        r.cx = p.x - r.x;
+        r.cy = p.y - r.y;
+      }
+      const slice = Math.min(dt, r.remaining);
+      const correct = local && running ? 0.32 : 1;
+      // 지연 중 계속 달려 나가지 않도록 다음 패킷을 기다리는 동안만 짧게 예측한다.
+      const lead = Math.min(dt, Math.max(0, 145 - (now - received - dt)));
+      const distance = speed * lead / 1000;
+      let to: {x:number;y:number} = r;
+      if (reset || (!running && slice > 0 && slice === r.remaining)) to = p;
+      else if (running || slice > 0) {
+        to = tagDestination(r,
+          mx * distance + r.cx * slice / FRAME_MS * correct,
+          my * distance + r.cy * slice / FRAME_MS * correct, frame?.walls ?? []);
+      }
+      r.remaining -= slice;
+      const dx = to.x - r.x, dy = to.y - r.y;
+      r.x = to.x;
+      r.y = to.y;
+      const travel = reset ? 0 : Math.hypot(dx, dy);
+      if (!reset && (local ? running : travel > 0.001)) {
+        const angle = local ? Math.atan2(mx, my) : Math.atan2(dx, dy);
+        const delta = angle - r.yaw;
+        r.yaw += Math.atan2(Math.sin(delta), Math.cos(delta)) * (reduced.matches ? 1 : 1-Math.exp(-dt/37));
+      }
+      const pace = reduced.matches || reset || (local && !running) ? 0 : Math.min(1, travel * 220 / dt);
+      r.gait += (pace - r.gait) * (reset || reduced.matches ? 1 : 1-Math.exp(-dt/44));
+      r.lean = Math.sin(r.yaw) * r.gait * 0.12;
       const stride = r.stride;
-      const travel = Math.hypot(dx, dy);
-      r.stride += travel * blend * 2.65;
-      r.step = reduced.matches ? 0 : Math.min(1, travel * 4) * Math.sin(r.stride);
-      if (!reduced.matches && Math.floor(stride / Math.PI) !== Math.floor(r.stride / Math.PI)) {
+      r.stride += Math.min(travel * 2.05, dt * 0.022);
+      r.step = r.gait * Math.sin(r.stride);
+      if (r.gait > 0.35 && Math.floor(stride / Math.PI) !== Math.floor(r.stride / Math.PI)) {
         const angle = Math.atan2(dy, dx);
         const foot = Math.cos(r.stride) > 0 ? 0.3 : -0.3;
         r.prints.push({x:r.x - Math.sin(angle)*foot, y:r.y + Math.cos(angle)*foot, angle, at:now});
@@ -217,12 +260,32 @@ function mountArena(board: HTMLDivElement, read: () => Props, playing: boolean) 
         return Math.max(-edge, Math.min(edge, v * scale));
       };
       if (!focus) focus = {x:center(me?.x ?? 0, crop),y:center(me?.y ?? 0)};
-      const follow = reduced.matches ? 1 : Math.min(1,blend*1.6);
+      const follow = reduced.matches ? 1 : 1 - Math.exp(-dt / 62);
       focus.x += (center(me?.x ?? 0, crop) - focus.x) * follow;
       focus.y += (center(me?.y ?? 0) - focus.y) * follow;
       const {x, y} = focus;
-      const visible = runners.map(r => ({...r, x:r.x * scale - x, y:r.y * scale - y}))
-        .filter(r => Math.abs(r.x)<WIDTH/2-crop+2 && Math.abs(r.y)<HEIGHT/(2*DEPTH)+3);
+      // 기존 표시 범위와 순서는 유지하고 매 프레임의 배열과 투영 객체를 재사용한다.
+      let count = 0;
+      for (const r of runners) {
+        const px = r.x * scale - x, py = r.y * scale - y;
+        if (Math.abs(px) >= WIDTH/2-crop+2 || Math.abs(py) >= HEIGHT/(2*DEPTH)+3) continue;
+        const view = visible[count] ??= { ...r };
+        view.x = px;
+        view.y = py;
+        view.player = r.player;
+        view.yaw = r.yaw;
+        view.lean = r.lean;
+        view.gait = r.gait;
+        view.step = r.step;
+        view.stride = r.stride;
+        view.prints = r.prints;
+        view.base = r.base;
+        view.style = r.style;
+        view.avatar = r.avatar;
+        view.face = r.face;
+        count++;
+      }
+      visible.length = count;
       scene?.draw(visible, zoom, x, y);
       if (!scene) floor.style.transform = `translate(${-x * unit}px, ${(-y * DEPTH + ORIGIN * (1-zoom))*unit}px) scale(${zoom})`;
       ctx.clearRect(0, 0, unit*WIDTH, unit*HEIGHT);
@@ -278,31 +341,20 @@ function bindControls(host: HTMLElement, pad: HTMLElement, move: NonNullable<Pro
   const stick = pad.firstElementChild as HTMLElement;
   const keys = new Set<string>();
   let drag: { id: number; x: number; y: number } | null = null;
-  let timer: number | undefined;
-  let lastSent = -Infinity;
-  let moving = false;
+  let lastX = 0, lastY = 0;
+  let sector: number | undefined;
   function steer(x: number, y: number) {
     const length = Math.max(1, Math.hypot(x, y));
     x /= length;
     y /= length;
+    if (x === lastX && y === lastY) return;
+    lastX = x;
+    lastY = y;
     stick.style.transform = `translate(${x * 32}px,${y * 32}px)`;
-    window.clearTimeout(timer);
-    // 드래그 이벤트만 묶고, 손을 떼면 대기 중인 방향을 취소하고 즉시 멈춘다.
-    if (!x && !y) {
-      if (moving) move(0, 0);
-      moving = false;
-      return;
-    }
-    const send = () => {
-      lastSent = performance.now();
-      moving = true;
-      move(x, y);
-    };
-    const delay = 50 - (performance.now() - lastSent);
-    if (moving && delay > 0) timer = window.setTimeout(send, delay);
-    else send();
+    move(x,y);
   }
   function reset() {
+    sector = undefined;
     keys.clear();
     drag = null;
     pad.style.removeProperty("left");
@@ -324,8 +376,20 @@ function bindControls(host: HTMLElement, pad: HTMLElement, move: NonNullable<Pro
     if (e.pointerId !== drag?.id) return;
     const x = e.clientX - drag.x;
     const y = e.clientY - drag.y;
-    if (Math.hypot(x, y) < 4) steer(0, 0);
-    else steer(x / 32, y / 32);
+    const radius = Math.hypot(x,y);
+    if (radius < (sector === undefined ? 9 : 5)) {
+      sector = undefined;
+      steer(0,0);
+      return;
+    }
+    // 방향 경계에서 작은 손떨림으로 직진과 대각선이 반복되지 않게 한다.
+    const angle = Math.atan2(y,x);
+    if (sector !== undefined) {
+      const delta = angle - sector;
+      if (Math.abs(Math.atan2(Math.sin(delta), Math.cos(delta))) < Math.PI / 6) return;
+    }
+    sector = Math.round(angle / (Math.PI/4)) * (Math.PI/4);
+    steer(Math.round(Math.cos(sector)), Math.round(Math.sin(sector)));
   }
   function end(e: PointerEvent) {
     if (e.pointerId === drag?.id) reset();
@@ -363,13 +427,18 @@ export function TagArena(props: Props) {
   const board = useRef<HTMLDivElement>(null);
   const pad = useRef<HTMLDivElement>(null);
   const latest = useRef(props);
+  const direction = useRef({x:0,y:0});
   const { playerId, onMove, frame } = props;
   const playing = Boolean(playerId && onMove);
   useLayoutEffect(() => { latest.current = props; }, [props]);
-  useEffect(() => mountArena(board.current!, () => latest.current, playing), [playing, playerId]);
+  useEffect(() => mountArena(board.current!, () => latest.current, playing, direction.current), [playing, playerId]);
   useEffect(() => {
     if (!playing || !pad.current) return;
-    return bindControls(pad.current.parentElement!, pad.current, (x, y) => latest.current.onMove?.(x, y));
+    return bindControls(pad.current.parentElement!, pad.current, (x, y) => {
+      direction.current.x = x;
+      direction.current.y = y;
+      latest.current.onMove?.(x, y);
+    });
   }, [playing, playerId]);
 
   const it = frame?.players.find(p => p.it);
@@ -389,7 +458,7 @@ export function TagArena(props: Props) {
       </div>
       {playing && (
         <div ref={pad} aria-hidden className="pointer-events-none absolute top-[calc(100%-64px)] left-[var(--pad-x)] grid size-24 -translate-1/2 place-items-center rounded-full border-2 border-cyan-200/70 bg-cyan-300/10 opacity-[var(--pad-opacity)] shadow-[inset_0_0_22px_#22d3ee44]">
-          <div className="grid size-10 place-items-center rounded-full border border-cyan-50 bg-cyan-300 text-slate-950 shadow-[0_0_16px_#22d3ee]">
+          <div className="grid size-10 transition-transform duration-75 motion-reduce:transition-none place-items-center rounded-full border border-cyan-50 bg-cyan-300 text-slate-950 shadow-[0_0_16px_#22d3ee]">
             <Move size={22} />
           </div>
         </div>

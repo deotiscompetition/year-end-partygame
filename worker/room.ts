@@ -3,6 +3,8 @@ import { BLANK_AVATAR, DEFAULT_AVATAR_BASE, type AvatarBase } from "../src/game/
 import catalog from "../src/content/games.json";
 import { advanceArena, newArena, steerArena, syncArena, arenaFrame, type Arena } from "../src/game/arena";
 import { dashTag, useTagItem as activateTagItem } from "../src/game/tag";
+import { encodeArena } from "../src/game/arenaWire";
+import { shakeRelay } from "../src/game/relay";
 import { blockWater, dropWater } from "../src/game/water";
 import { arenas, isArena } from "../src/game/engine";
 import { applyInput, liveValue, newRun, rankPlayers, rankTeams, REFLEX_MAX_DELAY_MS, REFLEX_NO_RESPONSE_MS, valueLabel, type GameDef, type PlayerRank, type Run, type TeamRank } from "../src/game/engine";
@@ -73,7 +75,7 @@ type RoomState = {
   readonly expiresAt: number;
 };
 
-type Attachment = { role: "admin" | "screen" | "player" | null; playerId?: string };
+type Attachment = { role: "admin" | "screen" | "player" | null; playerId?: string; compact?: boolean };
 
 const randomToken = () => [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, "0")).join("");
 
@@ -156,7 +158,7 @@ export class Room extends DurableObject<Env> {
       return new Response(null, { status: 101, webSocket: client });
     }
     this.ctx.acceptWebSocket(server);
-    server.serializeAttachment({ role: null } satisfies Attachment);
+    server.serializeAttachment({ role: null, compact: url.searchParams.get("arena") === "1" } satisfies Attachment);
     return new Response(null, { status: 101, webSocket: client });
   }
 
@@ -182,7 +184,7 @@ export class Room extends DurableObject<Env> {
         return this.send(socket, this.stageMessage());
       case "screen":
         if (message.key !== room.screenKey) return this.fail(socket, "BAD_TOKEN", "화면 주소가 올바르지 않습니다.");
-        socket.serializeAttachment({ role: "screen" } satisfies Attachment);
+        socket.serializeAttachment({ role: "screen", compact: attachment.compact } satisfies Attachment);
         if (attachment.role === "player") this.syncTag();
         this.send(socket, { t: "screenOk" });
         this.send(socket, { t: "plaza", players: room.players.map(player => this.plazaPlayer(player)) });
@@ -214,6 +216,13 @@ export class Room extends DurableObject<Env> {
         this.broadcastScreen({ t: "plazaPlayer", player: this.plazaPlayer(player) });
         return;
       }
+      case "relayShake":
+        if (attachment.role === "player" && attachment.playerId && room.mode === "solo" && room.phase === "playing"
+          && room.tag && "relay" in room.tag && room.phaseEndsAt !== null) {
+          const now = Date.now();
+          if (now < room.phaseEndsAt && message.at < room.phaseEndsAt) shakeRelay(room.tag.relay, attachment.playerId, message.at, now);
+        }
+        return;
       case "tagItem":
       case "tagDash":
       case "waterDrop":
@@ -372,7 +381,8 @@ export class Room extends DurableObject<Env> {
         other.close(4001, "replaced");
       }
     }
-    socket.serializeAttachment({ role: "player", playerId: player.id } satisfies Attachment);
+    const { compact } = socket.deserializeAttachment() as Attachment;
+    socket.serializeAttachment({ role: "player", playerId: player.id, compact } satisfies Attachment);
     this.ensureRun(player.id);
     const tag = this.room!.tag;
     const joiningTag = tag && !arenaFrame(tag).players.some(p => p.id === player.id);
@@ -586,9 +596,15 @@ export class Room extends DurableObject<Env> {
   private sendTag(target?: WebSocket): void {
     const room = this.room;
     if (!room?.tag || room.startedAt === null) return;
-    const message: ServerMessage = { t: "tag", startedAt: room.startedAt, frame: arenaFrame(room.tag) };
-    if (target) this.send(target, message);
-    else this.broadcastTag(message);
+    const frame = arenaFrame(room.tag);
+    const message: ServerMessage = { t: "tag", startedAt: room.startedAt, frame };
+    // 기존 탭과 새 탭이 함께 있어도 형식별로 한 번만 직렬화한다.
+    let legacy: string | undefined, packed: string | undefined;
+    for (const socket of target ? [target] : this.ctx.getWebSockets()) {
+      const { role, compact } = socket.deserializeAttachment() as Attachment;
+      if (role !== "screen" && role !== "player") continue;
+      this.send(socket, compact ? (packed ??= encodeArena(frame, room.startedAt)) : (legacy ??= JSON.stringify(message)));
+    }
   }
 
   private broadcastTag(message: ServerMessage, except?: WebSocket): void {

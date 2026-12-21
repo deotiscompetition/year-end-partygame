@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ClientMessage, ServerMessage, StageView, TagLooks } from "@/game/protocol";
 import type { ArenaFrame } from "@/game/arena";
+import { decodeArena, type ArenaPacket } from "@/game/arenaWire";
 import { isArena } from "@/game/engine";
 
 function socketUrl(code: string): string {
@@ -50,7 +51,7 @@ export function useRoom({ code, hello, onMessage }: Options) {
       setTagLooks({});
     }
     function open() {
-      const socket = new WebSocket(socketUrl(code));
+      const socket = new WebSocket(socketUrl(code) + "?arena=1");
       socketRef.current = socket;
       socket.onopen = () => {
         if (closed) return;
@@ -62,7 +63,8 @@ export function useRoom({ code, hello, onMessage }: Options) {
       };
       socket.onmessage = event => {
         if (closed) return;
-        const message = JSON.parse(String(event.data)) as ServerMessage;
+        const wire = JSON.parse(String(event.data)) as ServerMessage | ArenaPacket;
+        const message = wire.t === "arena1" ? decodeArena(wire) : wire;
         if (message.t === "tag" || message.t === "tagLooks") {
           if (message.startedAt !== tagStart) return;
           if (message.t === "tag") setTag(message.frame);
