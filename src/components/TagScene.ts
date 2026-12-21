@@ -9,7 +9,9 @@ export type Runner = {
   player: TagFrame["players"][number];
   x: number;
   y: number;
+  yaw: number;
   lean: number;
+  gait?: number;
   step: number;
   stride: number;
   prints: {x:number; y:number; angle:number; at:number}[];
@@ -18,6 +20,7 @@ export type Runner = {
   avatar: string | null;
   face: HTMLCanvasElement;
 };
+export type TrackRunner = Omit<Runner, "player"> & { player: { id: string } };
 
 // 직교 카메라와 2D 대체 화면의 바닥 투영. 머리와 귀가 잘리지 않도록 위쪽 공간을 확보한다.
 export const WIDTH = 25;
@@ -132,7 +135,7 @@ function flatParts(ctx: CanvasRenderingContext2D, face: HTMLCanvasElement): Plac
   };
 }
 
-export function fallbackRunner(ctx: CanvasRenderingContext2D, r: Runner) {
+export function fallbackRunner(ctx: CanvasRenderingContext2D, r: TrackRunner) {
   const color = styleColor(r.style);
   const bounce = Math.abs(r.step) * 0.2;
   oval(ctx, "#0a0c4188", 0, 0, 0.88, 0.38);
@@ -164,7 +167,18 @@ export function createScene(canvas: HTMLCanvasElement, map: HTMLCanvasElement) {
   rim.position.set(2, 1, -4);
   scene.add(sun, rim, new THREE.HemisphereLight(0xf4f5ff, 0x9282ff, 1.65));
 
-  const rounded = new RoundedBoxGeometry(1, 1, 1, 3, 0.46);
+  const hoodRadius = 0.46;
+  const rounded = new RoundedBoxGeometry(1, 1, 1, 3, hoodRadius);
+  // 옆에서 보아도 그림 가장자리가 뜨지 않도록 후드의 둥근 앞면에 맞춘다.
+  const faceSurface = new THREE.PlaneGeometry(1.28, 1.01, 16, 14).translate(0, -0.085, 0);
+  const vertices = faceSurface.attributes.position;
+  const flat = 0.5 - hoodRadius;
+  for (let i = 0; i < vertices.count; i++) {
+    const dx = Math.max(0, Math.abs(vertices.getX(i)) / 1.77 - flat);
+    const dy = Math.max(0, Math.abs(vertices.getY(i)) / 1.49 - flat);
+    const depth = Math.sqrt(Math.max(0, hoodRadius ** 2 - dx ** 2 - dy ** 2));
+    vertices.setZ(i, 1.31 * (flat + depth) + 0.012);
+  }
   const slab = new RoundedBoxGeometry(24, 1, 24, 2, 0.39).scale(1 / 24, 1, 1 / 24);
   const block = new RoundedBoxGeometry(1, 1, 1, 1, 0.12);
   const ball = new THREE.SphereGeometry(1, 14, 10);
@@ -191,16 +205,23 @@ export function createScene(canvas: HTMLCanvasElement, map: HTMLCanvasElement) {
     mesh.count = 0;
     mesh.frustumCulled = false;
     scene.add(mesh);
-    return mesh;
+    return Object.assign(mesh, { colors: [] as string[], colorsChanged: false });
   }
-  function part(mesh: THREE.InstancedMesh, color: string, x: number, y: number, z: number,
+  type Batch = ReturnType<typeof batch>;
+  function part(mesh: Batch, color: string, x: number, y: number, z: number,
     w: number, h: number, d: number, tilt = 0, swing = 0) {
     pose.position.set(x, y, z);
     pose.rotation.set(swing, 0, tilt);
     pose.scale.set(w, h, d);
     pose.updateMatrix();
-    mesh.setMatrixAt(mesh.count, pose.matrix.premultiply(parent.matrix));
-    mesh.setColorAt(mesh.count++, tint.set(color));
+    const index = mesh.count++;
+    mesh.setMatrixAt(index, pose.matrix.premultiply(parent.matrix));
+    // 보이는 참가자나 의상 순서가 달라질 때만 해당 슬롯의 색을 다시 변환한다.
+    if (mesh.colors[index] !== color) {
+      mesh.colors[index] = color;
+      mesh.setColorAt(index, tint.set(color));
+      mesh.colorsChanged = true;
+    }
   }
   // 코트 밑판과 쿠션, 발광 띠는 정적 인스턴스로 한 번만 배치한다.
   const base = batch(slab, 3);
@@ -221,7 +242,7 @@ export function createScene(canvas: HTMLCanvasElement, map: HTMLCanvasElement) {
   }
 
   let capacity = 0;
-  let parts: THREE.InstancedMesh[] = [];
+  let parts: Batch[] = [];
   // 부품을 도형별로 묶어 의상 조합 수와 무관하게 드로 호출 수를 유지한다.
   const accessory: Place = (shape, color, x, y, z, w, h, d, tilt) => {
     const [hood, soft, spikes, , boxes, skirts, stars, rings] = parts;
@@ -239,13 +260,13 @@ export function createScene(canvas: HTMLCanvasElement, map: HTMLCanvasElement) {
     face.material.dispose();
     faces.delete(id);
   }
-  function drawFace(r: Runner) {
+  function drawFace(r: TrackRunner) {
     let mesh = faces.get(r.player.id);
     if (!mesh) {
       const texture = new THREE.CanvasTexture(r.face);
       texture.colorSpace = THREE.SRGBColorSpace;
       texture.magFilter = THREE.NearestFilter;
-      mesh = new THREE.Mesh(plane, new THREE.MeshBasicMaterial({ map: texture, alphaTest: 0.45 }));
+      mesh = new THREE.Mesh(faceSurface, new THREE.MeshBasicMaterial({ map: texture, alphaTest: 0.45 }));
       mesh.matrixAutoUpdate = false;
       faces.set(r.player.id, mesh);
       scene.add(mesh);
@@ -256,7 +277,7 @@ export function createScene(canvas: HTMLCanvasElement, map: HTMLCanvasElement) {
       texture.needsUpdate = true;
     }
     mesh.visible = true;
-    mesh.matrix.makeScale(1.28, 1.01, 1).setPosition(0, -0.085, 0.67).premultiply(parent.matrix);
+    mesh.matrix.copy(parent.matrix);
     mesh.matrixWorldNeedsUpdate = true;
   }
   function release(batches: THREE.InstancedMesh[]) {
@@ -265,7 +286,23 @@ export function createScene(canvas: HTMLCanvasElement, map: HTMLCanvasElement) {
       mesh.dispose();
     }
   }
-  function draw(runners: Runner[], zoom: number, x: number, y: number) {
+  function uploadUsed(attribute: THREE.InstancedBufferAttribute, count: number) {
+    // 최초 버퍼 생성 후 남은 범위까지 지우고 이번 프레임에서 쓰는 성분만 전송한다.
+    attribute.clearUpdateRanges();
+    attribute.addUpdateRange(0, count * attribute.itemSize);
+    attribute.needsUpdate = true;
+  }
+  function draw(runners: TrackRunner[], zoom: number, x: number, y: number, track?: {width:number;height:number;size:number}) {
+    if (track) {
+      court.visible = base.visible = edge.visible = false;
+      if (camera.right !== track.width / 2 || camera.top !== track.height / 2) {
+        camera.left = -track.width / 2;
+        camera.right = track.width / 2;
+        camera.top = track.height / 2;
+        camera.bottom = -track.height / 2;
+        camera.updateProjectionMatrix();
+      }
+    }
     for (const surface of [court, base, edge]) {
       surface.position.set(-x, 0, -y);
       surface.scale.x = zoom * (surface === court ? 22 : 1);
@@ -281,37 +318,65 @@ export function createScene(canvas: HTMLCanvasElement, map: HTMLCanvasElement) {
         batch(ball, capacity, shadow), batch(block, capacity * 18), batch(skirt, capacity * 4),
         batch(badge, capacity * 4), batch(ring, capacity * 3),
       ];
+      for (const mesh of parts) mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     }
     for (const mesh of parts) mesh.count = 0;
     const [, soft, , shadows] = parts;
-    const size = sizeFor(runners.length, zoom > 1);
+    const size = track?.size ?? sizeFor(runners.length, zoom > 1);
     for (const face of faces.values()) face.visible = false;
     for (const r of runners) {
       const color = styleColor(r.style);
-      const bounce = Math.abs(r.step) * 0.2;
+      // step은 보폭이 반영된 sin(stride). 발자국이 찍히는 반 주기마다 지지발을 바꾼다.
+      const reach = r.gait === undefined ? r.step : Math.cos(r.stride) * r.gait;
+      const bounce = r.step * r.step * 0.11;
       parent.matrix.identity();
       part(shadows, "#ffffff", r.x, 0.025, r.y, 0.9 * size, 0.02, 0.53 * size);
-      // 로컬 +Z는 카메라 쪽. 손발을 반대로 흔들면서 상체만 이동 방향으로 기울인다.
-      parent.position.set(r.x, size * (1.5 + bounce), r.y - size * 0.1);
-      parent.rotation.set(-Math.asin(DEPTH), r.lean, -r.lean * 0.45);
+      // 발은 지면의 +Z에서 진행 방향으로 돌린다. 디딘 발은 상체 반동과 분리한다.
+      parent.position.set(r.x, 0, r.y);
+      parent.rotation.set(0, r.yaw, 0);
       parent.scale.setScalar(size);
+      parent.updateMatrix();
+      for (const s of [-1, 1]) {
+        const forward = -s * reach;
+        const lift = Math.max(0, s * r.step) ** 2;
+        const foot = s * (0.28 - lift * 0.04);
+        part(soft, color, foot, 0.36 + lift * 0.13, forward * 0.22,
+          0.235, 0.36, 0.245, s * 0.09, -forward * 0.65);
+        part(soft, "#fff4de", foot, 0.125 + lift * 0.24, 0.085 + forward * 0.39,
+          0.24, 0.12, 0.285, 0, lift * 0.36);
+      }
+      // 화면 좌우 기울기와 진행 방향을 분리하고, 후드와 모든 장식은 같은 축으로 회전한다.
+      const lean = r.lean + r.step * 0.035;
+      parent.position.set(r.x + size * lean, size * (1.68 + bounce), r.y - size * 0.26);
+      parent.rotation.set(-0.3, r.yaw, -lean, "ZXY");
+      parent.rotateX(-0.32);
       parent.updateMatrix();
       part(soft, color, 0, -0.76, -0.39, 0.52, 0.57, 0.48);
       if (r.style.clothes === "basic") part(soft, "#fff5d9", 0, -0.84, 0.015, 0.31, 0.33, 0.15);
       for (const s of [-1, 1]) {
-        const swing = s * r.step;
-        part(soft, color, s * 0.59, -0.75 + swing * 0.15, -0.23 + swing * 0.35, 0.205, 0.38, 0.21, s * 0.52, -swing);
-        part(soft, color, s * 0.28, -1.18 - swing * 0.24, -0.56 - swing * 0.45, 0.245, 0.34, 0.28, s * 0.14, swing);
-        part(soft, "#fff4de", s * 0.28, -1.35 - swing * 0.24, -0.41 - swing * 0.45, 0.24, 0.115, 0.21);
+        const swing = s * reach;
+        if (s === 1 && r.style.item !== "none") {
+          // 소품 손잡이까지 소매가 이어지도록 손과 같은 위상으로 움직인다.
+          part(soft, color, 0.64, -0.74 + swing * 0.08, 0.005 + swing * 0.09,
+            0.2, 0.43, 0.21, 0.42, -1.23 - swing * 0.23);
+        } else {
+          part(soft, color, s * 0.59, -0.78 + swing ** 2 * 0.09, -0.23 + swing * 0.27,
+            0.205, 0.38, 0.21, s * 0.47, -swing * 0.86);
+        }
       }
       animal(r.style.suit, r.step, accessory);
-      wardrobe(r.style, color, r.step, accessory);
+      wardrobe(r.style, color, reach, accessory);
       drawFace(r);
     }
     for (const [id, face] of faces) if (!face.visible) removeFace(id);
     for (const mesh of parts) {
-      mesh.instanceMatrix.needsUpdate = true;
-      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      mesh.visible = mesh.count > 0;
+      if (!mesh.visible) continue;
+      uploadUsed(mesh.instanceMatrix, mesh.count);
+      if (mesh.colorsChanged && mesh.instanceColor) {
+        uploadUsed(mesh.instanceColor, mesh.count);
+        mesh.colorsChanged = false;
+      }
     }
     renderer.render(scene, camera);
   }
@@ -321,7 +386,7 @@ export function createScene(canvas: HTMLCanvasElement, map: HTMLCanvasElement) {
     dispose() {
       for (const id of faces.keys()) removeFace(id);
       release([...parts, edge, base]);
-      for (const item of [rounded, slab, block, ball, cone, skirt, badge, ring, plane, shadow, paint, surface, enamel, renderer]) item.dispose();
+      for (const item of [rounded, faceSurface, slab, block, ball, cone, skirt, badge, ring, plane, shadow, paint, surface, enamel, renderer]) item.dispose();
     },
   };
 }

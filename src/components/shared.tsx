@@ -39,7 +39,7 @@ export function GameIcon({ name, className }: { name: string; className?: string
 }
 
 const artPositions: Record<string, string> = {
-  keys: "left top", rhythm: "right top", mole: "left bottom", race: "right bottom",
+  keys: "left top", rhythm: "right top", mole: "left bottom", race: "right bottom", relay: "right bottom",
 };
 
 const atlas = [

@@ -141,6 +141,7 @@ export const clientMessage = z.discriminatedUnion("t", [
   z.strictObject({ t: z.literal("join"), entryCode: text(20), teamId: z.string().max(32), name: text(20), nickname: text(12) }),
   z.strictObject({ t: z.literal("resume"), token: z.string().min(1).max(64) }),
   z.strictObject({ t: z.literal("tagDash") }),
+  z.strictObject({ t: z.literal("relayShake"), at: z.number().int().nonnegative() }),
   z.strictObject({ t: z.literal("tagItem") }),
   z.strictObject({ t: z.literal("waterDrop") }),
   z.strictObject({ t: z.literal("waterBlock"), active: z.boolean() }),

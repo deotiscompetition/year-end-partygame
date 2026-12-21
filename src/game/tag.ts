@@ -190,7 +190,7 @@ export function useTagItem(state: TagState, id: string): void {
 }
 
 /** 한 틱 안에 벽을 건너는 대시와 벽 너머의 술래 접촉을 같은 선분으로 검사합니다. */
-function crosses(from: Point, to: Point, wall: Wall): boolean {
+function crosses(from: Point, to: Point, wall: Pick<Wall, "x" | "y" | "vertical">): boolean {
   const axis = wall.vertical ? "x" : "y";
   const along = wall.vertical ? "y" : "x";
   const delta = to[axis] - from[axis];
@@ -200,23 +200,29 @@ function crosses(from: Point, to: Point, wall: Wall): boolean {
   return Math.abs(from[along] + t * (to[along] - from[along]) - wall[along]) <= WALL_HALF;
 }
 
+export function tagSpeed(it: boolean, boosted: boolean, slowed: boolean) {
+  return (it ? 10.5 : 7.2) * (boosted ? 1.5 : 1) * (slowed ? 0.5 : 1);
+}
+
 function move(state: TagState, actor: Actor, ms: number): void {
   if (frozen(state, actor.id) || (!actor.dx && !actor.dy)) return;
   const dashEnd = (actor.dashReady ?? 0) - DASH_COOLDOWN_MS + DASH_MS;
   const dashMs = Math.min(ms, Math.max(0, dashEnd - state.time));
-  const boost = (actor.speedUntil ?? 0) > state.time ? 1.5 : 1;
-  const slow = (actor.slowUntil ?? 0) > state.time ? 0.5 : 1;
-  const speed = (actor.id === state.it ? 10.5 : 7.2) * boost * slow;
+  const speed = tagSpeed(actor.id === state.it, (actor.speedUntil ?? 0) > state.time, (actor.slowUntil ?? 0) > state.time);
   const distance = speed * (actor.id === BOT ? ms * 0.85 : ms + dashMs * 0.9) / 1000;
-  const to = { x: clamp(actor.x + actor.dx * distance), y: clamp(actor.y + actor.dy * distance) };
-  for (const wall of state.walls) {
+  Object.assign(actor, tagDestination(actor, actor.dx * distance, actor.dy * distance, state.walls));
+}
+
+// 화면에서 다음 발을 내디딜 위치에도 서버와 같은 경계·벽 판정을 적용한다.
+export function tagDestination(actor: Point, dx: number, dy: number, walls: Pick<Wall, "x" | "y" | "vertical">[]): Point {
+  const to = { x: clamp(actor.x + dx), y: clamp(actor.y + dy) };
+  for (const wall of walls) {
     if (!crosses(actor, to, wall)) continue;
     // 수직 성분만 막아 벽을 따라 움직이다가 끝에서 돌아갈 수 있게 합니다.
     const axis = wall.vertical ? "x" : "y";
     to[axis] = wall[axis] + Math.sign(actor[axis] - wall[axis]) * 0.01;
   }
-  actor.x = to.x;
-  actor.y = to.y;
+  return to;
 }
 
 function interact(state: TagState, actors: Actor[]): void {

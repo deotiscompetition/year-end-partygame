@@ -16,7 +16,7 @@ const solo = options.mode === "solo";
 const teamCount = solo ? 0 : Number(options.teams ?? 5);
 const catalog = JSON.parse(readFileSync(new URL("../src/content/games.json", import.meta.url), "utf8"));
 const wanted = options.games?.split(",");
-const games = catalog.games.filter(game => (solo || !["tag","water","drive","wall","lava","zombie"].includes(game.kind)) && (!wanted || wanted.includes(game.id)));
+const games = catalog.games.filter(game => (solo || !["tag","water","drive","wall","lava","zombie","relay"].includes(game.kind)) && (!wanted || wanted.includes(game.id)));
 if (!games.length) throw new Error("선택 가능한 게임이 없습니다. 술래잡기는 --mode=solo 전용입니다.");
 const wsUrl = code => `${base.replace(/^http/, "ws")}/api/rooms/${code}/ws`;
 
@@ -257,6 +257,9 @@ function playBot(bot, def, seed, startedAt, endsAt) {
   const step = setInterval(() => {
     if (now() >= endsAt) return;
     switch (def.kind) {
+      case "relay":
+        send(bot.socket, { t: "relayShake", at: Math.round(now()) });
+        break;
       case "water":
         send(bot.socket, { t: "waterDrop" });
         send(bot.socket, { t: "waterBlock", active: bot.i % 3 === 0 });
@@ -339,6 +342,9 @@ for (const def of sequence) {
     assert(frame.players.every(p => !p.name.includes("이름")), "실명 노출");
     if (def.kind === "drive") assert(frame.players.length === playerCount && Number.isFinite(frame.road), "차량 수");
     else assert(frame.size > 0 && frame.players.every(p => p.hp >= 0 && p.hp <= 3), "물풍선 체력");
+  }
+  if (def.kind === "relay") {
+    await until(() => tagSnapshot?.startedAt === startedAt && tagSnapshot.frame.relay && tagSnapshot.frame.players.length === playerCount && tagSnapshot.frame.players.every(p => p.distance > 0), "리듬 계주 전원 출발");
   }
   if (def.kind === "tag") {
     await until(() => tagSnapshot?.startedAt === startedAt && tagSnapshot.frame.players.some(p => p.score > 0), "술래잡기 전광판");

@@ -109,6 +109,7 @@ function useGameMusic(stage: StageView | null, offset: number) {
   const [on, setOn] = useState(false);
   const roundMusic = stage?.phase === "playing" ? stageGame(stage)?.music : undefined;
   const music = roundMusic ?? defaultMusic;
+  const loop = stage?.gameId === "relay" ? 6 : MUSIC_LOOP_SECONDS;
   const playing = on && stage?.phase === "playing" && stage.startedAt !== null && Boolean(roundMusic);
   const startedAt = stage?.startedAt ?? null;
   useEffect(() => {
@@ -119,10 +120,10 @@ function useGameMusic(stage: StageView | null, offset: number) {
       element.currentTime = 0;
       return;
     }
-    element.currentTime = Math.max(0, (Date.now() + offset - startedAt) / 1000) % MUSIC_LOOP_SECONDS;
+    element.currentTime = Math.max(0, (Date.now() + offset - startedAt) / 1000) % loop;
     // 음원이 없어도 게임은 계속 진행하고, 현재 라운드의 음악만 반복합니다.
     element.play().catch(() => {});
-  }, [music?.src, offset, playing, startedAt]);
+  }, [music?.src, offset, playing, startedAt, loop]);
   function toggle() {
     const element = audio.current;
     if (!on && element) element.play().then(() => element.pause()).catch(() => {});
@@ -133,7 +134,9 @@ function useGameMusic(stage: StageView | null, offset: number) {
       ref={audio}
       src={music?.src}
       preload="auto"
+      loop={stage?.gameId === "relay"}
       onTimeUpdate={event => {
+        if (stage?.gameId === "relay") return;
         if (event.currentTarget.currentTime >= MUSIC_LOOP_SECONDS) event.currentTarget.currentTime = 0;
       }}
     />
@@ -304,7 +307,7 @@ function Playing({ stage, offset, players, scores, tag, looks }: {
           ))}
         </ul>
       )}
-      {isArena(def.kind) ? <div className="min-h-0 flex-1"><TagView looks={looks} frame={tag} /></div> :
+      {isArena(def.kind) ? <div className="min-h-0 flex-1"><TagView looks={looks} frame={tag} offset={offset} end={stage.phaseEndsAt} /></div> :
         <CharacterPlaza players={players} teams={stage.teams} scores={scores} playing />}
     </div>
   );

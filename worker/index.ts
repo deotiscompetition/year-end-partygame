@@ -161,7 +161,8 @@ const worker = {
     const ws = /^\/api\/rooms\/([A-Z2-9]{4})\/ws$/.exec(url.pathname);
     if (ws) {
       if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") return json({ error: "EXPECTED_WEBSOCKET" }, 426);
-      return env.ROOMS.get(env.ROOMS.idFromName(ws[1])).fetch("https://room/ws", request);
+      const path = url.searchParams.get("arena") === "1" ? "ws?arena=1" : "ws";
+      return env.ROOMS.get(env.ROOMS.idFromName(ws[1])).fetch("https://room/" + path, request);
     }
 
     return json({ error: "NOT_FOUND" }, 404);
