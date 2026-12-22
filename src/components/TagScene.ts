@@ -29,7 +29,7 @@ export const DEPTH = 0.76;
 export const ORIGIN = 0.8;
 export const sizeFor = (count: number, personal: boolean) => personal ? 1.24 : count <= 8 ? 0.88 : count <= 18 ? 0.68 : count <= 32 ? 0.48 : count <= 60 ? 0.4 : 0.32;
 
-function oval(ctx: CanvasRenderingContext2D, color: string, x: number, y: number, w: number, h: number, angle = 0) {
+function oval(ctx: CanvasRenderingContext2D, color: string | CanvasGradient, x: number, y: number, w: number, h: number, angle = 0) {
   ctx.fillStyle = color;
   ctx.beginPath();
   ctx.ellipse(x, y, w, h, angle, 0, Math.PI * 2);
@@ -57,19 +57,34 @@ export function faceCanvas(avatar: string | null) {
       ctx.fillRect(i % AVATAR_SIZE, Math.floor(i / AVATAR_SIZE), 1, 1);
     }
   } else {
+    // 기본 얼굴만 한 번 채색한다. 사용자가 그린 픽셀 위에는 덧그리지 않는다.
+    const iris = ctx.createLinearGradient(0, 6.5, 0, 12);
+    iris.addColorStop(0, "#19162f");
+    iris.addColorStop(0.6, "#39203f");
+    iris.addColorStop(1, "#8b4759");
     for (const sign of [-1, 1]) {
       const x = 10 + sign * 4.1;
-      oval(ctx, "#ff9f99", 10 + sign * 6.4, 13, 1.85, 1.25);
-      oval(ctx, "#301c39", x, 9.4, 1.55, 2.7);
-      oval(ctx, "white", x - 0.32, 8.3, 0.55, 0.75);
+      const cheek = 10 + sign * 6.1;
+      const blush = ctx.createRadialGradient(cheek, 13, 0.4, cheek, 13, 2.6);
+      blush.addColorStop(0, "#ff8e92");
+      blush.addColorStop(1, "#ff889000");
+      oval(ctx, blush, cheek, 13, 2.6, 1.55);
+      oval(ctx, "#ffe4cb", cheek - 0.5, 12.7, 0.42, 0.2);
+      oval(ctx, "#49233b", x, 9.3, 1.69, 2.78);
+      oval(ctx, iris, x, 9.3, 1.51, 2.56);
+      oval(ctx, "#ffffff", x - 0.42, 8.1, 0.65, 0.79);
+      oval(ctx, "#ffe6bc", x + 0.57, 10.48, 0.33, 0.38);
     }
-    ctx.strokeStyle = "#44213c";
-    ctx.lineWidth = 1.1;
-    ctx.lineCap = "round";
+    ctx.fillStyle = "#55213e";
     ctx.beginPath();
-    ctx.moveTo(8, 13);
-    ctx.quadraticCurveTo(10, 16.5, 12, 13);
-    ctx.stroke();
+    ctx.moveTo(7.6, 12.9);
+    ctx.quadraticCurveTo(10, 13.5, 12.4, 12.9);
+    ctx.bezierCurveTo(12.1, 17, 7.9, 17, 7.6, 12.9);
+    ctx.fill();
+    ctx.save();
+    ctx.clip();
+    oval(ctx, "#ff8191", 10, 15.93, 1.91, 1.34);
+    ctx.restore();
   }
   return canvas;
 }
@@ -328,44 +343,52 @@ export function createScene(canvas: HTMLCanvasElement, map: HTMLCanvasElement) {
       const color = styleColor(r.style);
       // step은 보폭이 반영된 sin(stride). 발자국이 찍히는 반 주기마다 지지발을 바꾼다.
       const reach = r.gait === undefined ? r.step : Math.cos(r.stride) * r.gait;
-      const bounce = r.step * r.step * 0.11;
+      const gait = r.gait ?? Math.abs(r.step);
+      // 착지 직후 무릎이 눌렸다 펴지고 귀와 소품은 몸보다 조금 늦게 따라온다.
+      const spring = r.step * 0.92 - reach * 0.39;
+      const bounce = spring * spring * 0.16 - gait * 0.04;
+      const lag = r.step * 0.8 - reach * 0.6;
+      const arm = reach * 0.96 + r.step * 0.28;
       parent.matrix.identity();
-      part(shadows, "#ffffff", r.x, 0.025, r.y, 0.9 * size, 0.02, 0.53 * size);
+      part(shadows, "#ffffff", r.x, 0.025, r.y, (0.9 - bounce * 0.5) * size, 0.02, (0.53 - bounce * 0.3) * size);
       // 발은 지면의 +Z에서 진행 방향으로 돌린다. 디딘 발은 상체 반동과 분리한다.
       parent.position.set(r.x, 0, r.y);
       parent.rotation.set(0, r.yaw, 0);
       parent.scale.setScalar(size);
       parent.updateMatrix();
       for (const s of [-1, 1]) {
-        const forward = -s * reach;
-        const lift = Math.max(0, s * r.step) ** 2;
-        const foot = s * (0.28 - lift * 0.04);
-        part(soft, color, foot, 0.36 + lift * 0.13, forward * 0.22,
-          0.235, 0.36, 0.245, s * 0.09, -forward * 0.65);
-        part(soft, "#fff4de", foot, 0.125 + lift * 0.24, 0.085 + forward * 0.39,
-          0.24, 0.12, 0.285, 0, lift * 0.36);
+        // 지지 구간은 등속으로 발을 뒤로 보내고, 회수 구간은 뒤꿈치부터 들어 올린다.
+        const phase = (r.stride / Math.PI + (s === 1 ? 1 : 0)) % 2;
+        const forward = phase < 1 ? (1 - 2 * phase) * gait : -s * reach;
+        const lift = Math.max(0, s * r.step) ** 2 * (1 - forward * 0.32);
+        const foot = s * (0.28 - lift * 0.055);
+        const toe = lift * (0.26 - forward * 0.54);
+        part(soft, color, foot, 0.39 + lift * 0.17 + bounce * 0.45, forward * 0.23 + lift * 0.08,
+          0.235, 0.38 + bounce * 0.25, 0.245, s * 0.09, -forward * 0.72 + lift * 0.32);
+        part(soft, "#fff4de", foot, 0.12 + lift * 0.31, 0.075 + forward * 0.46 - lift * 0.11,
+          0.24, 0.12, 0.285, 0, toe);
       }
       // 화면 좌우 기울기와 진행 방향을 분리하고, 후드와 모든 장식은 같은 축으로 회전한다.
       const lean = r.lean + r.step * 0.035;
       parent.position.set(r.x + size * lean, size * (1.68 + bounce), r.y - size * 0.26);
-      parent.rotation.set(-0.3, r.yaw, -lean, "ZXY");
-      parent.rotateX(-0.32);
+      parent.rotation.set(-0.3, r.yaw - reach * 0.07, -lean, "ZXY");
+      parent.rotateX(-0.32 + gait * 0.06 + bounce * 0.12);
       parent.updateMatrix();
       part(soft, color, 0, -0.76, -0.39, 0.52, 0.57, 0.48);
       if (r.style.clothes === "basic") part(soft, "#fff5d9", 0, -0.84, 0.015, 0.31, 0.33, 0.15);
       for (const s of [-1, 1]) {
-        const swing = s * reach;
+        const swing = s * arm;
         if (s === 1 && r.style.item !== "none") {
           // 소품 손잡이까지 소매가 이어지도록 손과 같은 위상으로 움직인다.
           part(soft, color, 0.64, -0.74 + swing * 0.08, 0.005 + swing * 0.09,
             0.2, 0.43, 0.21, 0.42, -1.23 - swing * 0.23);
         } else {
-          part(soft, color, s * 0.59, -0.78 + swing ** 2 * 0.09, -0.23 + swing * 0.27,
-            0.205, 0.38, 0.21, s * 0.47, -swing * 0.86);
+          part(soft, color, s * (0.59 + gait * 0.04), -0.8 + swing ** 2 * 0.13, -0.21 + swing * 0.34,
+            0.205, 0.39, 0.21, s * 0.47, -swing * 1.03);
         }
       }
-      animal(r.style.suit, r.step, accessory);
-      wardrobe(r.style, color, reach, accessory);
+      animal(r.style.suit, lag, accessory);
+      wardrobe(r.style, color, arm, accessory, lag * 0.13);
       drawFace(r);
     }
     for (const [id, face] of faces) if (!face.visible) removeFace(id);

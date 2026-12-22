@@ -51,7 +51,7 @@ export function AvatarEditor({ avatar, avatarBase, connected, onSave, onClose }:
       {tab !== "face" && (
         <div className="relative flex shrink-0 justify-center overflow-hidden rounded-3xl border border-indigo-400/35 bg-[radial-gradient(ellipse_at_center,#7958bb,#24235e_70%,#191934)] py-3">
           <span className="absolute bottom-[6%] h-[12%] w-[48%] rounded-[50%] border-2 border-cyan-200/70 bg-cyan-300/30 shadow-[0_5px_0_#3431a6,0_0_25px_#62efff77]" />
-          <AvatarArt avatar={nextAvatar} base={base} className="size-[min(52vw,27dvh,226px)] drop-shadow-xl" />
+          <AvatarArt avatar={nextAvatar} base={base} motion="idle" className="size-[min(52vw,27dvh,226px)] drop-shadow-xl" />
         </div>
       )}
       <div className="grid shrink-0 grid-cols-6 gap-1 rounded-xl bg-panel p-1" role="group" aria-label="꾸미기 종류">

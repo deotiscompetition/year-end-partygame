@@ -16,7 +16,7 @@ function Kart({ car, looks, main, ahead }: { car: Car; looks: TagLooks; main: bo
     zIndex: main ? 120 : Math.round(z*100), opacity: main ? 1 : 0.75,
   }}>
     {!main && <span className={css.name}>{car.name}</span>}
-    <AvatarArt avatar={looks[car.id]?.avatar ?? null} base={looks[car.id]?.avatarBase} className="absolute top-[12%] left-[3%] w-[94%] aspect-square" />
+    <AvatarArt motion="play" avatar={looks[car.id]?.avatar ?? null} base={looks[car.id]?.avatarBase} className="absolute top-[12%] left-[3%] w-[94%] aspect-square" />
     <svg viewBox="0 0 120 56" className="absolute inset-x-0 bottom-0 w-full">
       <ellipse cx="60" cy="48" rx="57" ry="8" fill="#1c204c80"/>
       {[4,92].map(x => <g key={x}>

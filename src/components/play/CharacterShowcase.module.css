@@ -1,0 +1,32 @@
+.stage{position:relative;isolation:isolate;width:min(54vw,31dvh,272px);aspect-ratio:1;flex:none;cursor:pointer;border-radius:50%;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+.stage[data-lobby=true]{width:min(70vw,39dvh,286px);margin:min(6dvh,46px) 0 1.5dvh}
+.stage[data-lobby=false]{margin-bottom:10px}
+@media(max-height:480px){.stage[data-lobby=true]{width:30dvh;margin:3.5dvh 0 1dvh}}
+.stage:focus-visible{outline:3px solid #ffe89e;outline-offset:8px}
+.halo,.sky,.enter,.hop,.dance,.burst{position:absolute;inset:0;pointer-events:none}
+.halo{inset:-17%;border-radius:50%;background:radial-gradient(circle,color-mix(in srgb,var(--tone),transparent 54%),#6453de36 47%,transparent 71%)}
+.sky{width:100%;height:100%;overflow:visible}
+.pedestal,.shadow{position:absolute;border-radius:50%;pointer-events:none}
+.pedestal{left:14%;bottom:-1%;width:72%;height:15%;background:radial-gradient(ellipse,#5264ab 24%,#739fff 53%,#a5faff 66%,#fff 71%);box-shadow:0 3px 0 #417df1,0 7px 0 #303080,0 9px 0 #7065db,0 11px 22px #070928,0 0 22px #5ecaff8a}
+.stage[data-podium=true] .pedestal{background:radial-gradient(ellipse,#97472d,var(--tone) 60%,#fffbd4 70%);box-shadow:0 4px 0 #c77a30,0 8px 0 #70314d,0 0 28px var(--tone)}
+.shadow{left:25%;width:50%;height:9%;bottom:3%;background:radial-gradient(ellipse,#120829a6,transparent 70%)}
+.enter,.hop,.dance{transform-origin:50% 92%;filter:drop-shadow(0 4px 3px #11103940)}
+.burst{z-index:-1}
+.burst i{position:absolute;left:49%;top:43%;width:2.2%;height:5%;background:#ffcb45;border-radius:35%;opacity:0}
+.burst i:nth-child(3n){background:#49edff}
+.burst i:nth-child(3n+1){background:#ff88ae}
+@media(prefers-reduced-motion:no-preference){
+ .star{animation:glint 2.7s ease-in-out infinite}
+ .hop{animation:jump .76s ease-in-out}
+ .dance{animation:wiggle .84s ease-in-out}
+ .enter{animation:arrive .48s ease-out}
+ .burst i{animation:spray .84s cubic-bezier(.14,.68,.3,1) var(--d) both}
+ .stage:has(.hop) .shadow{animation:dim .76s ease-in-out}
+}
+@media(prefers-reduced-motion:reduce){.stage:active .pedestal{box-shadow:0 0 22px white}}
+@keyframes dim{45%{opacity:.24;transform:scale(.65)}}
+@keyframes glint{0%,100%{opacity:.3;transform:scale(.56)}50%{opacity:1;transform:scale(1.1)}}
+@keyframes jump{12%{transform:scale(1.05,.9)}37%,44%{transform:translateY(-14%) rotate(-7deg)}67%{transform:scale(1.07,.91) rotate(2deg)}82%{transform:translateY(-2%)}}
+@keyframes wiggle{20%,62%{transform:rotate(8deg)}42%,81%{transform:rotate(-7deg)}}
+@keyframes arrive{0%{opacity:0;transform:translateY(-5%) scale(.88)}70%{transform:scale(1.03,.97)}}
+@keyframes spray{0%{opacity:0;transform:rotate(var(--r)) translateY(-350%)}28%{opacity:1}100%{opacity:0;transform:translateY(260%) rotate(var(--r)) translateY(-1130%) rotate(255deg)}}

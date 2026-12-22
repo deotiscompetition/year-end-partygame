@@ -1,0 +1,23 @@
+.body{position:absolute;inset:0;transform-origin:50% 92%;background-repeat:no-repeat}
+.eyes{transform-box:fill-box;transform-origin:center}
+.presetEyes,.presetMouth{position:absolute;inset:0}
+.presetEyes{clip-path:inset(0 0 50%);transform-origin:50% 38%}
+.presetMouth{clip-path:inset(50% 0 0)}
+.hat{transform-box:fill-box;transform-origin:50% 100%}
+.prop{transform-origin:0 0}
+@media(prefers-reduced-motion:no-preference){
+  .art:not([data-motion=still]) .eyes,.presetEyes{animation:blink 4.6s ease-in-out var(--phase) infinite}
+  .art:not([data-motion=still]) .prop{animation:wave 3.2s ease-in-out var(--phase) infinite}
+  .art:not([data-motion=still]) .hat{animation:settle 3.2s ease-in-out var(--phase) infinite}
+  .art[data-motion=idle] .body{animation:breathe 3.2s ease-in-out var(--phase) infinite}
+  .art[data-motion=cheer] .body{animation:celebrate 2.6s ease-in-out infinite}
+  .art[data-motion=cheer] .prop{animation:hoist 1.3s ease-in-out infinite}
+  .art[data-motion=bow] .body{animation:bow 1.5s ease-in-out,breathe 3.2s ease-in-out 1.5s infinite}
+}
+@keyframes blink{0%,37%,41%,78%,82%,85%,89%,100%{transform:scaleY(1)}39%,80%,87%{transform:scaleY(.09)}}
+@keyframes breathe{0%,100%{transform:scale(1)}38%{transform:scale(.993,1.023) rotate(-1deg)}62%{transform:scale(1.01,.991)}82%{transform:rotate(1deg)}}
+@keyframes settle{0%,100%{transform:rotate(0)}42%{transform:rotate(2deg)}66%{transform:rotate(-2deg)}}
+@keyframes wave{0%,100%{transform:rotate(0)}35%{transform:rotate(8deg)}54%{transform:rotate(-4deg)}74%{transform:rotate(3deg)}}
+@keyframes hoist{0%,100%{transform:rotate(-4deg)}35%{transform:rotate(14deg)}55%{transform:rotate(4deg)}70%{transform:rotate(12deg)}}
+@keyframes bow{0%,100%{transform:none}35%,49%{transform:scale(1.03,.91) rotate(-6deg)}72%{transform:rotate(2deg) scaleY(1.025)}}
+@keyframes celebrate{0%,52%,100%{transform:none}7%,32%{transform:scale(1.05,.94)}18%{transform:translateY(-10%) rotate(-5deg)}41%{transform:translateY(-5%) rotate(4deg)}72%{transform:rotate(-2deg) scaleY(1.02)}}

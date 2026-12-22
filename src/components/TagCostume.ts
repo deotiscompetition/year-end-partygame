@@ -12,8 +12,8 @@ const sides = [-1, 1];
 export function animal(suit: Outfit, step: number, p: Place) {
   const { color: fur, accent } = OUTFITS[suit];
   if (suit === "cat" || suit === "dino" || suit === "fox" || suit === "dragon") {
-    p("round", fur, 0.71, -0.85, -0.61, 1.04, 0.32, 0.32, 0.52);
-    p("round", suit === "cat" || suit === "fox" ? cream : accent, 1.08, -0.61, -0.61, 0.29, 0.36, 0.3, -0.44);
+    p("round", fur, 0.71, -0.85 + step * 0.05, -0.61, 1.04, 0.32, 0.32, 0.52 + step * 0.14);
+    p("round", suit === "cat" || suit === "fox" ? cream : accent, 1.08 - step * 0.04, -0.61 + step * 0.11, -0.61, 0.29, 0.36, 0.3, -0.44 + step * 0.17);
   }
   if (suit === "lion" || suit === "sheep") {
     for (let i = -4; i <= 4; i++) {
@@ -29,27 +29,30 @@ export function animal(suit: Outfit, step: number, p: Place) {
     switch (suit) {
       case "cat": case "fox": case "owl": case "pig": {
         const fox = suit === "fox";
-        p("point", fox ? dark : fur, s * 0.57, 0.8, 0, 0.82, fox ? 1.19 : 0.88, 0.72, -s * 0.33);
-        p("point", fox ? cream : accent, s * 0.59, 0.83, 0.175, 0.46, 0.54, 0.4, -s * 0.33);
+        const tilt = -s * 0.33 + step * (fox ? 0.16 : 0.1);
+        p("point", fox ? dark : fur, s * 0.57 - step * 0.03, 0.8, 0, 0.82, fox ? 1.19 : 0.88, 0.72, tilt);
+        p("point", fox ? cream : accent, s * 0.59 - step * 0.03, 0.83, 0.175, 0.46, 0.54, 0.4, tilt);
         break;
       }
       case "bunny": {
-        const tilt = -s * 0.2 + step * 0.12;
-        p("round", fur, s * 0.43, 0.98, -0.05, 0.48, 1.26, 0.44, tilt);
-        p("round", accent, s * 0.43, 1.01, 0.13, 0.25, 0.92, 0.17, tilt);
+        const tilt = -s * 0.2 + step * 0.23;
+        const x = s * 0.43 - step * 0.09;
+        p("round", fur, x, 0.98, -0.05, 0.48, 1.26, 0.44, tilt);
+        p("round", accent, x, 1.01, 0.13, 0.25, 0.92, 0.17, tilt);
         break;
       }
       case "bear": case "panda": case "koala": case "tiger": case "lion": {
         const size = suit === "koala" ? 0.92 : 0.71;
-        p("round", suit === "panda" ? dark : fur, s * 0.69, 0.65, 0, size, size, 0.52);
-        p("round", suit === "koala" ? cream : accent, s * 0.69, 0.65, 0.2, size * 0.6, size * 0.6, 0.19);
+        const y = 0.65 + s * step * 0.055;
+        p("round", suit === "panda" ? dark : fur, s * 0.69, y, 0, size, size, 0.52);
+        p("round", suit === "koala" ? cream : accent, s * 0.69, y, 0.2, size * 0.6, size * 0.6, 0.19);
         break;
       }
       case "dog": case "sheep":
-        p("round", accent, s * 0.86, 0.2, 0.11, 0.53, suit === "dog" ? 1.35 : 0.74, 0.48, s * 0.29);
+        p("round", accent, s * 0.86 + step * 0.08, 0.2, 0.11, 0.53, suit === "dog" ? 1.35 : 0.74, 0.48, s * 0.29 + step * 0.22);
         break;
       case "deer": case "cow": case "dragon":
-        p("round", fur, s * 0.85, 0.56, 0.01, 0.68, 0.36, 0.29, s * 0.38);
+        p("round", fur, s * 0.85, 0.56 + step * s * 0.04, 0.01, 0.68, 0.36, 0.29, s * 0.38 + step * 0.15);
         if (suit === "deer") {
           p("box", brown, s * 0.62, 0.99, 0, 0.15, 0.92, 0.17, -s * 0.26);
           p("box", brown, s * 0.8, 1.1, 0, 0.14, 0.56, 0.15, -s * 0.98);
@@ -301,7 +304,7 @@ function headwear(hat: Style["hat"], color: string, place: Place) {
   }
 }
 
-export function wardrobe(style: Style, color: string, step: number, place: Place) {
+export function wardrobe(style: Style, color: string, step: number, place: Place, lag = 0) {
   clothing(style.clothes, color, place);
   headwear(style.hat, color, place);
   const { item } = style;
@@ -310,31 +313,33 @@ export function wardrobe(style: Style, color: string, step: number, place: Place
   // 오른손이 움직이는 높이와 깊이에 맞춰 손잡이와 끝부분을 함께 움직인다.
   const lift = step * 0.15;
   const z = 0.28 + step * 0.17;
+  // 손잡이를 축으로 모든 부품에 같은 후행 회전을 적용한다.
+  const angle = -0.365 + lag;
+  const cos = Math.cos(angle), sin = Math.sin(angle);
+  const part: Place = (shape, fill, x, y, depth, w, h, d, tilt = 0) =>
+    place(shape, fill, 0.81 + x * cos - y * sin, lift - 0.82 + y * cos + x * sin,
+      z + depth, w, h, d, tilt + angle);
   if (item === "hammer") {
-    place("box", "#b86322", 0.98, -0.5 + lift, z, 0.155, 1.08, 0.155, -0.38);
-    place("box", "#ef364a", 1.16, -0.02 + lift, z, 0.82, 0.44, 0.45, -0.38);
+    part("box", "#b86322", 0, 0.36, 0, 0.155, 1.08, 0.155);
+    part("box", "#ef364a", 0, 0.88, 0, 0.82, 0.44, 0.45);
     for (const s of [-1, 1]) {
-      place("box", gold, 1.16 + s * 0.36, -0.02 - s * 0.145 + lift, z, 0.16, 0.49, 0.5, -0.38);
+      part("box", gold, s * 0.39, 0.88, 0, 0.16, 0.49, 0.5);
     }
-    place("star", gold, 1.16, -0.02 + lift, z + 0.26, 0.34, 0.34, 0.06, -0.38);
+    part("star", gold, 0, 0.88, 0.26, 0.34, 0.34, 0.06);
   } else if (item === "flower") {
-    place("box", "#2eba5e", 0.99, -0.46 + lift, z, 0.105, 1.04, 0.1, -0.39);
-    place("round", "#73ef60", 1.22, -0.48 + lift, z, 0.44, 0.2, 0.17, 0.52);
+    part("box", "#2eba5e", 0, 0.4, 0, 0.105, 1.04, 0.1);
+    part("round", "#73ef60", 0.23, 0.47, 0, 0.44, 0.2, 0.17, 0.9);
     for (let i = 0; i < 5; i++) {
       const a = 2 * Math.PI * i / 5;
-      place("round", pink, 1.2 + Math.sin(a) * 0.26, lift + Math.cos(a) * 0.26, z, 0.37, 0.4, 0.29);
+      part("round", pink, Math.sin(a) * 0.26, 0.91 + Math.cos(a) * 0.26, 0, 0.37, 0.4, 0.29);
     }
-    place("round", "#ffe140", 1.2, lift, z + 0.17, 0.37, 0.37, 0.2);
+    part("round", "#ffe140", 0, 0.91, 0.17, 0.37, 0.37, 0.2);
   } else if (item === "icecream") {
-    place("point", "#f49b44", 1, -0.55 + lift, z, 0.51, 0.92, 0.52, Math.PI - 0.37);
-    place("round", cream, 1.15, -0.15 + lift, z, 0.62, 0.35, 0.6);
-    place("round", "#ff88af", 1.2, 0.15 + lift, z, 0.51, 0.49, 0.5);
-    place("round", "#ff234a", 1.28, 0.39 + lift, z, 0.18, 0.18, 0.2);
+    part("point", "#f49b44", 0, 0.34, 0, 0.51, 0.92, 0.52, Math.PI);
+    part("round", cream, 0, 0.75, 0, 0.62, 0.35, 0.6);
+    part("round", "#ff88af", 0, 1.05, 0, 0.51, 0.49, 0.5);
+    part("round", "#ff234a", 0, 1.3, 0, 0.18, 0.18, 0.2);
   } else {
-    // 손 중심을 기준으로 같은 각도로 회전해 달릴 때도 손잡이가 손을 벗어나지 않는다.
-    const part: Place = (shape, fill, x, y, depth, w, h, d, tilt = 0) =>
-      place(shape, fill, 0.81 + x * 0.934 + y * 0.357, lift - 0.82 + y * 0.934 - x * 0.357,
-        z + depth, w, h, d, tilt - 0.365);
     const grip = (fill: string, width = 0.13, h = 0.88) => part("box", fill, 0, h / 2 - 0.1, 0, width, h, width);
     switch (item) {
       case "wand":

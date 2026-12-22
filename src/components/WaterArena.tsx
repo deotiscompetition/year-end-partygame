@@ -77,7 +77,7 @@ function Swimmer({ player: p, look, mine, size }: {
     <div className={`${css.cell} ${css.swimmer}`} style={at(p.x, p.y)} data-mine={mine} data-moving={p.moving} data-ride={p.ride} data-critical={p.hp === 1}
       data-top={p.y < 1} data-edge={p.x < 1 ? "left" : p.x > size - 2 ? "right" : undefined}>
       <span className={css.wake} />
-      <AvatarArt className={css.avatar} avatar={look?.avatar ?? null} base={look?.avatarBase} />
+      <AvatarArt motion="play" className={css.avatar} avatar={look?.avatar ?? null} base={look?.avatarBase} />
       {p.ride && <Duck />}
       {captive ? (
         <span className={css.prison}><b>{Math.ceil(p.trappedMs / 1000)}</b></span>
