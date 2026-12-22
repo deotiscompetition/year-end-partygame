@@ -602,7 +602,7 @@ export function PlayerStage({ def, run, input, done, avatar, avatarBase }: Props
   return (
     <div ref={stage} className={styles.stage} aria-hidden="true">
       <canvas ref={back} className={styles.layer} />
-      <div ref={actor} className={styles.actor}><AvatarArt avatar={avatar} base={avatarBase} className={styles.art} /></div>
+      <div ref={actor} className={styles.actor}><AvatarArt avatar={avatar} base={avatarBase} motion="play" className={styles.art} /></div>
       <canvas ref={front} className={styles.layer} />
     </div>
   );

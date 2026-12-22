@@ -1,6 +1,8 @@
 "use client";
 
 import { Headwear, Prop, Tailoring } from "./Wardrobe";
+import css from "./AvatarArt.module.css";
+import { expressions } from "@/game/expressions";
 import { memo, useEffect, useRef, useId } from "react";
 import { AVATAR_PALETTE, AVATAR_SIZE, decodeStyle, styleColor, type AvatarBase, type Style } from "@/game/avatar";
 
@@ -47,12 +49,15 @@ function Accessories({ style, x }: { style: Style; x: number }) {
     <svg viewBox="-50 0 100 100" className="pointer-events-none absolute inset-0 size-full overflow-visible">
       <defs>
         <radialGradient id={id} cx=".38" cy=".25" r=".8">
-          <stop stopColor="white" /><stop offset=".32" stopColor={tint} />
-          <stop offset=".76" stopColor={tint} /><stop offset="1" stopColor="#39244c" />
+          <stop stopColor="#fffdf8" /><stop offset=".37" stopColor={tint} />
+          <stop offset=".65" stopColor={tint} /><stop offset="1" stopColor="#39244c" />
         </radialGradient>
         <linearGradient id={id + "-gold"} x2="0" y2="1">
           <stop stopColor="#fffca7" /><stop offset=".43" stopColor="#ffcc2b" /><stop offset="1" stopColor="#d56108" />
         </linearGradient>
+        <radialGradient id={id+"-glove"} cx=".32" cy=".24" r=".78">
+          <stop stopColor="#fffaf1"/><stop offset=".58" stopColor="#ffdbb4"/><stop offset="1" stopColor="#d38464"/>
+        </radialGradient>
       </defs>
       <g transform={`translate(${x - 50} ${suits[suit][0].endsWith(" 100%") ? -4 : 0})`}>
         {(clothes !== "basic" || color !== "default") && <g fill={cloth} stroke="#40224044" strokeWidth=".5">
@@ -72,7 +77,7 @@ function Accessories({ style, x }: { style: Style; x: number }) {
             <path d="M-5 66L5 73V66L-5 73Z" fill={trim} />
           </>}
         </g>}
-        <g transform={`translate(0 ${suit === "bunny" ? 5 : 2}) rotate(-7)`}>
+        <g className={css.hat}><g transform={`translate(0 ${suit === "bunny" ? 5 : 2}) rotate(-7)`}>
           <Headwear kind={hat} cloth={cloth} gold={trim} />
           {hat === "cap" && <>
             <path fill={cloth} stroke="#2a204750" d="M-17 21Q-18 4 0 4Q16 4 17 21Z" />
@@ -89,8 +94,8 @@ function Accessories({ style, x }: { style: Style; x: number }) {
             <path d="M-8 17L6 12M-4 9L2 6" stroke="#fff1a1" strokeWidth="3" />
             <circle r="4" fill={trim} />
           </>}
-        </g>
-        {item !== "none" && <g transform="translate(20 70) rotate(17)">
+        </g></g>
+        {item !== "none" && <g transform="translate(20 70) rotate(17)"><g className={css.prop}>
           <Prop kind={item} gold={trim} />
           {item === "hammer" && <>
             <rect x="-2" y="-21" width="4" height="25" rx="2" fill="#a95b22" />
@@ -110,31 +115,49 @@ function Accessories({ style, x }: { style: Style; x: number }) {
             <ellipse cy="-18" rx="10" ry="4" fill="#fff4be" />
             <circle cy="-32" r="3" fill="#ec2c50" />
           </>}
-          <ellipse cx="-1" cy="-1" rx="5" ry="4.5" fill="#ffe2c9" stroke="#ac675b" strokeWidth=".6" />
-        </g>}
+          <ellipse cx="-1" cy="-1" rx="5" ry="4.5" fill={`url(#${id}-glove)`} stroke="#ac675b" strokeWidth=".5" />
+        </g></g>}
       </g>
     </svg>
   );
 }
 
-export const AvatarArt = memo(function AvatarArt({ avatar, base, className }: {
+const presets = new Set(expressions.map(face=>face.drawing));
+export const AvatarArt = memo(function AvatarArt({ avatar, base, className, motion="still", delay=0 }: {
   avatar: string | null; base?: AvatarBase; className: string;
+  motion?: "still" | "idle" | "play" | "cheer" | "bow"; delay?: number;
 }) {
   const style = decodeStyle(base);
   const [position, x, y] = suits[style.suit];
   const sheet = Math.floor(Object.keys(suits).indexOf(style.suit) / 4);
   return (
-    <span aria-hidden className={`relative block ${className}`} style={{
+    <span aria-hidden className={`relative block ${className} ${css.art}`} data-motion={motion} style={{ "--phase": delay+"ms" } as React.CSSProperties}>
+      <span className={css.body} style={{
       backgroundImage: sheet ? `url(/animals-${sheet}.webp)` : "url(/tag-suits.png)", backgroundSize: "200% 200%", backgroundPosition: position,
     }}>
       <Accessories style={style} x={x} />
       <span className="absolute h-[16%] w-[24%] -translate-1/2" style={{ left: x + "%", top: y + "%" }}>
-        {avatar ? <FacePaint avatar={avatar} /> : (
-          <svg viewBox="0 0 100 66" className="size-full" fill="#281323">
-            <ellipse cx="19" cy="29" rx="6" ry="9" /><ellipse cx="81" cy="29" rx="6" ry="9" />
-            <path d="M39 41Q50 53 61 41" fill="none" stroke="#281323" strokeWidth="5" strokeLinecap="round" />
+        {avatar ? (motion!=="still" && presets.has(avatar) ? <>
+          <span className={css.presetEyes}><FacePaint avatar={avatar}/></span>
+          <span className={css.presetMouth}><FacePaint avatar={avatar}/></span>
+        </> : <FacePaint avatar={avatar} />) : (
+          <svg viewBox="0 0 100 66" className="size-full overflow-visible" fill="#31182c">
+            <g fill="#ff6476" opacity=".48">
+              <ellipse cx="9" cy="45" rx="11" ry="5.5"/><ellipse cx="91" cy="45" rx="11" ry="5.5"/>
+            </g>
+            <g className={css.eyes}>
+              {[20,80].map(cx=><g key={cx}>
+                <ellipse cx={cx} cy="27" rx="8.7" ry="12"/>
+                <ellipse cx={cx+.6} cy="33" rx="5.6" ry="3.8" fill="#894151"/>
+                <circle cx={cx-2.8} cy="21.8" r="3.7" fill="white"/>
+                <circle cx={cx+3.2} cy="30" r="1.7" fill="#fff4ce"/>
+              </g>)}
+            </g>
+            {motion==="cheer" ? <><path d="M36 40Q50 43 64 40Q61 59 50 59Q39 59 36 40"/><path d="M42 52Q50 47 58 52Q50 62 42 52" fill="#ff8895"/></>
+              : <path d="M39 41Q50 53 61 41" fill="none" stroke="#421d36" strokeWidth="5" strokeLinecap="round" />}
           </svg>
         )}
+      </span>
       </span>
     </span>
   );

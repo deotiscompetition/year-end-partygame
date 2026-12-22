@@ -32,7 +32,13 @@ export function Tailoring({ kind, cloth, gold }: Paint & { kind: Style["clothes"
 }
 
 export function Prop({ kind, gold }: { kind: Style["item"]; gold: string }) {
-  const star = <path d="M0 -36L4 -28L13 -27L6 -20L8 -11L0 -15L-8 -11L-6 -20L-13 -27L-4 -28Z" fill={gold}/>;
+  const star = <g>
+    <path d="M0 -36L4 -28L13 -27L6 -20L8 -11L0 -15L-8 -11L-6 -20L-13 -27L-4 -28Z" fill={gold} stroke="#ab5325" strokeWidth=".7"/>
+    <path d="M0 -35L0 -23L-12 -27L-4 -28Z" fill="#fffdd1"/>
+    <path d="M0 -23L7 -12L6 -20L12 -27Z" fill="#ff9600"/>
+    <path d="M0 -23L-7 -12L0 -15Z" fill="#ffdc54"/>
+    <path d="M-3 -25L0 -28L3 -25L0 -21Z" fill="#fffbd2"/>
+  </g>;
   const stick = <path d="M0 1V-23" stroke="#a36334" strokeWidth="3"/>;
   switch (kind) {
     case "wand": return <>{stick}{star}</>;
@@ -73,7 +79,12 @@ export function Headwear({ kind, cloth, gold }: Paint & { kind: Style["hat"] }) 
     case "visor": return <><rect x="-16" y="12" width="32" height="7" rx="3" fill={ivory}/>{brim}</>;
     case "straw": return <><ellipse cy="16" rx="15" ry="12" fill={gold}/><path d="M-15 16H15" stroke={red} strokeWidth="4"/><ellipse cy="20" rx="24" ry="4" fill={gold}/></>;
     case "flower": return <>{[-16,-8,0,8,16].map(x=><g key={x} transform={`translate(${x},${10+x*x/30})`}><circle r="6" fill={x%16?ivory:"#ff7094"}/><circle r="2.6" fill={gold}/></g>)}</>;
-    case "pilot": return <>{dome}{[-8,8].map(x=><ellipse key={x} cx={x} cy="15" rx="7" ry="5" fill="#5ac9ff" stroke={navy} strokeWidth="2.6"/>)}</>;
+    case "pilot": return <>{dome}{[-8,8].map(x=><g key={x} transform={`translate(${x} 15)`}>
+      <ellipse rx="8" ry="6" fill={gold} stroke={navy} strokeWidth="1.3"/>
+      <ellipse rx="6.5" ry="4.7" fill="#315687" stroke={navy}/>
+      <path d="M-6 0Q-5 5 1 4Q6 3 6 0Q-1 3 -6 0" fill="#3dc6e6"/>
+      <path d="M-4 -1Q-2 -3 1 -3" stroke="#fffcdf" strokeLinecap="round" strokeWidth="1.6" fill="none"/>
+    </g>)}</>;
   }
   return null;
 }

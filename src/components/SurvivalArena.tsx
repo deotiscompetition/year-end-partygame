@@ -107,7 +107,7 @@ function Character({ p, look, mine, size }: { p: Runner; look?: TagLooks[string]
     <div className={css.runner} ref={node} data-mine={mine} data-infected={p.infected}
       data-stun={p.stunMs > 0} data-top={p.y < 1} data-edge={p.x < 1 ? "left" : p.x > size - 2 ? "right" : ""}
       style={{ transform: `translate3d(${p.x * 100}%,${p.y * 100}%,0)` }}>
-      <AvatarArt className={css.avatar} avatar={look?.avatar ?? null} base={look?.avatarBase} />
+      <AvatarArt motion="play" className={css.avatar} avatar={look?.avatar ?? null} base={look?.avatarBase} />
       <span className={css.name}>{mine ? "나" : p.name}</span>
       {p.stunMs > 0 ? <Sparkles className={css.badge} /> : p.infected && <Biohazard className={css.badge} />}
     </div>
