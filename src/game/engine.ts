@@ -1,8 +1,8 @@
 // 서버(Worker)와 폰이 함께 쓰는 순수 게임 규칙입니다. 같은 입력이면 양쪽 결과가 항상 같아야 합니다.
 
-export type GameKind = "counter" | "quiz" | "race" | "gauge" | "reflex" | "memory" | "updown" | "typing" | "rhythm" | "tag" | "water" | "drive" | "wall" | "lava" | "zombie" | "relay";
+export type GameKind = "counter" | "quiz" | "race" | "gauge" | "reflex" | "memory" | "updown" | "typing" | "rhythm" | "tag" | "water" | "drive" | "wall" | "lava" | "zombie" | "relay" | "trail";
 
-export const arenas = ["tag", "water", "drive", "wall", "lava", "zombie", "relay"];
+export const arenas = ["tag", "water", "drive", "wall", "lava", "zombie", "relay", "trail"];
 export const isArena = (id?: string | null) => !!id && arenas.includes(id);
 
 export type GameDef = {
@@ -341,6 +341,7 @@ export function rankTeams(players: PlayerRank[], teamOf: (playerId: string) => s
 
 /** 큰 화면에 보여 줄 값. */
 export function valueLabel(def: GameDef, run: Run): string {
+  if (def.kind === "trail" && run.finishedAt !== null) return (run.finishedAt/1000).toFixed(2)+"초";
   if (run.out) return def.kind === "memory" ? `${run.value}${def.unit} (탈락)` : "실격";
   if (def.kind === "gauge") return `${(run.value / 1000).toFixed(1)}초`;
   if (def.kind === "tag") return `${run.value.toFixed(1)}초`;

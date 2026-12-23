@@ -5,6 +5,7 @@ import { Crown, Volume2, VolumeX } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { TagView } from "@/components/TagGame";
+import { useTrailSound } from "@/components/useTrailSound";
 import { CharacterPlaza } from "@/components/screen/CharacterPlaza";
 import { WelcomeBillboard } from "@/components/screen/WelcomeBillboard";
 import { RankingView, RoundResult } from "@/components/screen/NeonBoard";
@@ -45,6 +46,7 @@ export function ScreenRoom() {
   });
   const origin = useSyncExternalStore(noSubscribe, () => window.location.origin, () => "");
   const music = useGameMusic(stage, offset);
+  const effects = useTrailSound(stage?.phase==="playing" && tag && "trail" in tag ? tag : undefined);
 
   if (ended) return <ConnectionEnded ended={ended} onRetry={reconnect} />;
   if (error && !stage) return <Notice title={error} />;
@@ -63,7 +65,7 @@ export function ScreenRoom() {
         <span className="text-mist">{stage.playerCount}명 참가 중</span>
         {music.element}
         <button
-          onClick={music.toggle}
+          onClick={()=>{void effects.setEnabled(!music.on);music.toggle();}}
           aria-pressed={music.on}
           className={`rounded-lg border px-3 py-1 font-bold ${music.on ? "border-line text-mist" : "border-gold text-gold"}`}
         >

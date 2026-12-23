@@ -3,11 +3,13 @@ import { advanceDrive, driveFrame, syncDrive, turn, type DriveState } from "./dr
 import { advanceWater, newWater, steerWater, syncWaterPlayers, waterFrame, type WaterState } from "./water";
 import { advanceSurvival, newSurvival, steerSurvival, survivalFrame, syncSurvival, type SurvivalState } from "./survival";
 import type { Run } from "./engine";
+import { newTrail, syncTrail, advanceTrail, trailFrame, type TrailState } from "./trail";
 import { newRelay, syncRelay, advanceRelay, relayFrame, type RelayState } from "./relay";
 
 // 기존에 저장된 술래잡기 방은 그대로 읽는다.
-export type Arena = TagState | { water: WaterState } | { drive: DriveState } | { survival: SurvivalState } | { relay: RelayState };
+export type Arena = TagState | { water: WaterState } | { drive: DriveState } | { survival: SurvivalState } | { relay: RelayState } | { trail: TrailState };
 export function newArena(kind: string, now: number, seed: number, count: number): Arena {
+  if (kind === "trail") return { trail: newTrail(now,seed) };
   if (kind === "relay") return { relay: newRelay(now) };
   if (kind === "water") return { water: newWater(now, seed, count) };
   if (kind === "drive") return { drive: { time: now, road: seed, drivers: {} } };
@@ -15,6 +17,7 @@ export function newArena(kind: string, now: number, seed: number, count: number)
   return newTag(now);
 }
 export function syncArena(a: Arena, online: {id: string; nickname: string}[], seed: number) {
+  if ("trail" in a) return syncTrail(a.trail,online);
   if ("relay" in a) return syncRelay(a.relay, online);
   if ("water" in a) return syncWaterPlayers(a.water, online);
   if ("drive" in a) return syncDrive(a.drive, online);
@@ -22,6 +25,7 @@ export function syncArena(a: Arena, online: {id: string; nickname: string}[], se
   syncTagPlayers(a, online, seed);
 }
 export function advanceArena(a: Arena, until: number, runs: Record<string, Run>) {
+  if ("trail" in a) return advanceTrail(a.trail,until,runs);
   if ("relay" in a) return advanceRelay(a.relay, until, runs);
   if ("water" in a) return advanceWater(a.water, until, runs);
   if ("drive" in a) return advanceDrive(a.drive, until, runs);
@@ -29,13 +33,14 @@ export function advanceArena(a: Arena, until: number, runs: Record<string, Run>)
   advanceTag(a, until, runs);
 }
 export function steerArena(a: Arena, id: string, x: number, y: number) {
-  if ("relay" in a) return;
+  if ("relay" in a || "trail" in a) return;
   if ("water" in a) return steerWater(a.water, id, x, y);
   if ("drive" in a) return turn(a.drive, id, x);
   if ("survival" in a) return steerSurvival(a.survival, id, x, y);
   steerTag(a, id, x, y);
 }
 export function arenaFrame(a: Arena) {
+  if ("trail" in a) return trailFrame(a.trail);
   if ("relay" in a) return relayFrame(a.relay);
   if ("water" in a) return waterFrame(a.water);
   if ("drive" in a) return driveFrame(a.drive);
