@@ -6,10 +6,12 @@ import { newWater, syncWaterPlayers, steerWater, advanceWater, waterFrame, dropW
 import { syncDrive, advanceDrive, driveFrame, turn } from "../src/game/drive.ts";
 import { newSurvival, syncSurvival, steerSurvival, advanceSurvival, survivalFrame } from "../src/game/survival.ts";
 import { newRun } from "../src/game/engine.ts";
+import { newTrail, syncTrail, trailAction, advanceTrail, trailFrame } from "../src/game/trail.ts";
 import { newRelay, syncRelay, shakeRelay, advanceRelay, relayFrame } from "../src/game/relay.ts";
 
 const players = Array.from({length:30},(_,i)=>({id:"p"+i,nickname:"참가자"+i}));
 const games = [
+  ["trail", newTrail(0,42), syncTrail, (s,id)=>trailAction(s,id,"shake",s.time), advanceTrail, trailFrame],
   ["relay", newRelay(0), syncRelay, (s,id)=>{
     const phase = s.time%6000;
     if (phase===2960 || phase===4000 || phase===4480 || (phase<2000 && phase%240===0)) shakeRelay(s,id,s.time,s.time);

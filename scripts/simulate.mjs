@@ -16,7 +16,7 @@ const solo = options.mode === "solo";
 const teamCount = solo ? 0 : Number(options.teams ?? 5);
 const catalog = JSON.parse(readFileSync(new URL("../src/content/games.json", import.meta.url), "utf8"));
 const wanted = options.games?.split(",");
-const games = catalog.games.filter(game => (solo || !["tag","water","drive","wall","lava","zombie","relay"].includes(game.kind)) && (!wanted || wanted.includes(game.id)));
+const games = catalog.games.filter(game => (solo || !["tag","water","drive","wall","lava","zombie","relay","trail"].includes(game.kind)) && (!wanted || wanted.includes(game.id)));
 if (!games.length) throw new Error("선택 가능한 게임이 없습니다. 술래잡기는 --mode=solo 전용입니다.");
 const wsUrl = code => `${base.replace(/^http/, "ws")}/api/rooms/${code}/ws`;
 
@@ -257,6 +257,11 @@ function playBot(bot, def, seed, startedAt, endsAt) {
   const step = setInterval(() => {
     if (now() >= endsAt) return;
     switch (def.kind) {
+      case "trail":
+        send(bot.socket,{t:"trail",action:"shake"});
+        if(index++%6===0)send(bot.socket,{t:"trail",action:index%12===1?"right":"left"});
+        if(index%4===0)send(bot.socket,{t:"trail",action:"use"});
+        break;
       case "relay":
         send(bot.socket, { t: "relayShake", at: Math.round(now()) });
         break;

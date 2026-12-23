@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 import { RELAY_BEATS, RELAY_PERIOD, RELAY_WINDOW, type RelayFrame } from "@/game/relay";
 import { secondsLeft, useNow, type useRoom } from "@/room/useRoom";
+import { useShake } from "./useShake";
 import { mountTrack } from "./RelayTrack";
 import type { Look } from "./TagScene";
 import css from "./RelayArena.module.css";
@@ -42,23 +43,7 @@ export function RelayArena(props: Props) {
     button.current?.animate?.([{transform:"scale(.95)",filter:"brightness(1.4)"},{transform:"scale(1)",filter:"brightness(1)"}],160);
   },[]);
   useEffect(()=>mountTrack(track.current!,layer.current!,()=>latest.current),[startedAt,playerId]);
-  useEffect(()=>{
-    if(!playerId)return;
-    let armed=true;
-    function sense(event:DeviceMotionEvent){
-      const a=event.acceleration?.x!=null?event.acceleration:event.accelerationIncludingGravity;
-      if(!a)return;
-      const gravity=a===event.accelerationIncludingGravity;
-      const strength=Math.hypot(a.x??0,a.y??0,a.z??0);
-      if(strength<(gravity?14:7))armed=true;
-      if(armed && strength>(gravity?24:14)){
-        armed=false;
-        shake();
-      }
-    }
-    window.addEventListener("devicemotion",sense);
-    return ()=>window.removeEventListener("devicemotion",sense);
-  },[shake,playerId]);
+  useShake(!!playerId,shake);
   const leader=players[0];
   const rank=me?players.findIndex(p=>p.distance===me.distance)+1:0;
   const message=successful?"부스터! "+(me.boostMs/1000).toFixed(1)+"초":sprint?"마지막 질주!":me?.failed?"다시 달려요!":cue?"짝!":ready?"박자 준비":playerId?"흔들어 달려요":"리듬 계주";

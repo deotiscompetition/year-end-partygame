@@ -20,7 +20,7 @@ export type Runner = {
   avatar: string | null;
   face: HTMLCanvasElement;
 };
-export type TrackRunner = Omit<Runner, "player"> & { player: { id: string } };
+export type TrackRunner = Omit<Runner, "player"> & { player: { id: string }; perspective?: number; jump?: number; slide?: number };
 
 // 직교 카메라와 2D 대체 화면의 바닥 투영. 머리와 귀가 잘리지 않도록 위쪽 공간을 확보한다.
 export const WIDTH = 25;
@@ -154,7 +154,8 @@ export function fallbackRunner(ctx: CanvasRenderingContext2D, r: TrackRunner) {
   const color = styleColor(r.style);
   const bounce = Math.abs(r.step) * 0.2;
   oval(ctx, "#0a0c4188", 0, 0, 0.88, 0.38);
-  ctx.translate(0, -1.05 - bounce);
+  ctx.translate(0, -1.05 - bounce - (r.jump??0)*1.75 + (r.slide??0)*.5);
+  ctx.scale(1,1-(r.slide??0)*.44);
   ctx.rotate(r.lean);
   oval(ctx, color, 0, 0.76, 0.52, 0.57);
   if (r.style.clothes === "basic") oval(ctx, "#fff4d4", 0, 0.86, 0.31, 0.32);
@@ -337,9 +338,12 @@ export function createScene(canvas: HTMLCanvasElement, map: HTMLCanvasElement) {
     }
     for (const mesh of parts) mesh.count = 0;
     const [, soft, , shadows] = parts;
-    const size = track?.size ?? sizeFor(runners.length, zoom > 1);
+    const unitSize = track?.size ?? sizeFor(runners.length, zoom > 1);
     for (const face of faces.values()) face.visible = false;
     for (const r of runners) {
+      const size = unitSize * (r.perspective ?? 1);
+      const jump=r.jump??0, slide=r.slide??0;
+      const height=jump*1.75;
       const color = styleColor(r.style);
       // step은 보폭이 반영된 sin(stride). 발자국이 찍히는 반 주기마다 지지발을 바꾼다.
       const reach = r.gait === undefined ? r.step : Math.cos(r.stride) * r.gait;
@@ -352,15 +356,15 @@ export function createScene(canvas: HTMLCanvasElement, map: HTMLCanvasElement) {
       parent.matrix.identity();
       part(shadows, "#ffffff", r.x, 0.025, r.y, (0.9 - bounce * 0.5) * size, 0.02, (0.53 - bounce * 0.3) * size);
       // 발은 지면의 +Z에서 진행 방향으로 돌린다. 디딘 발은 상체 반동과 분리한다.
-      parent.position.set(r.x, 0, r.y);
+      parent.position.set(r.x, size*height, r.y);
       parent.rotation.set(0, r.yaw, 0);
       parent.scale.setScalar(size);
       parent.updateMatrix();
       for (const s of [-1, 1]) {
         // 지지 구간은 등속으로 발을 뒤로 보내고, 회수 구간은 뒤꿈치부터 들어 올린다.
         const phase = (r.stride / Math.PI + (s === 1 ? 1 : 0)) % 2;
-        const forward = phase < 1 ? (1 - 2 * phase) * gait : -s * reach;
-        const lift = Math.max(0, s * r.step) ** 2 * (1 - forward * 0.32);
+        const forward = (phase < 1 ? (1 - 2 * phase) * gait : -s * reach)*(1-slide)+slide*1.35;
+        const lift = Math.max(0, s * r.step) ** 2 * (1 - forward * 0.32)+jump*.55;
         const foot = s * (0.28 - lift * 0.055);
         const toe = lift * (0.26 - forward * 0.54);
         part(soft, color, foot, 0.39 + lift * 0.17 + bounce * 0.45, forward * 0.23 + lift * 0.08,
@@ -370,9 +374,9 @@ export function createScene(canvas: HTMLCanvasElement, map: HTMLCanvasElement) {
       }
       // 화면 좌우 기울기와 진행 방향을 분리하고, 후드와 모든 장식은 같은 축으로 회전한다.
       const lean = r.lean + r.step * 0.035;
-      parent.position.set(r.x + size * lean, size * (1.68 + bounce), r.y - size * 0.26);
+      parent.position.set(r.x + size * lean, size * (1.68 + bounce + height - .82*slide), r.y - size * (0.26-.78*slide));
       parent.rotation.set(-0.3, r.yaw - reach * 0.07, -lean, "ZXY");
-      parent.rotateX(-0.32 + gait * 0.06 + bounce * 0.12);
+      parent.rotateX(-0.32 + gait * 0.06 + bounce * 0.12 - slide*.92 + jump*.18);
       parent.updateMatrix();
       part(soft, color, 0, -0.76, -0.39, 0.52, 0.57, 0.48);
       if (r.style.clothes === "basic") part(soft, "#fff5d9", 0, -0.84, 0.015, 0.31, 0.33, 0.15);
@@ -383,7 +387,7 @@ export function createScene(canvas: HTMLCanvasElement, map: HTMLCanvasElement) {
           part(soft, color, 0.64, -0.74 + swing * 0.08, 0.005 + swing * 0.09,
             0.2, 0.43, 0.21, 0.42, -1.23 - swing * 0.23);
         } else {
-          part(soft, color, s * (0.59 + gait * 0.04), -0.8 + swing ** 2 * 0.13, -0.21 + swing * 0.34,
+          part(soft, color, s * (0.59 + gait * 0.04 + jump*.16), -0.8 + swing ** 2 * 0.13 + jump*.32, -0.21 + swing * 0.34,
             0.205, 0.39, 0.21, s * 0.47, -swing * 1.03);
         }
       }

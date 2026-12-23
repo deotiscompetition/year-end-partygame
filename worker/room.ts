@@ -5,6 +5,7 @@ import { advanceArena, newArena, steerArena, syncArena, arenaFrame, type Arena }
 import { dashTag, useTagItem as activateTagItem } from "../src/game/tag";
 import { encodeArena } from "../src/game/arenaWire";
 import { shakeRelay } from "../src/game/relay";
+import { trailAction } from "../src/game/trail";
 import { blockWater, dropWater } from "../src/game/water";
 import { arenas, isArena } from "../src/game/engine";
 import { applyInput, liveValue, newRun, rankPlayers, rankTeams, REFLEX_MAX_DELAY_MS, REFLEX_NO_RESPONSE_MS, valueLabel, type GameDef, type PlayerRank, type Run, type TeamRank } from "../src/game/engine";
@@ -214,6 +215,14 @@ export class Room extends DurableObject<Env> {
         if (this.room !== room || !room.players.includes(player)) return;
         this.send(socket, { t: "personal", personal: this.personal(player, rankByScore(room.players)) });
         this.broadcastScreen({ t: "plazaPlayer", player: this.plazaPlayer(player) });
+        return;
+      }
+      case "trail": {
+        const now = Date.now();
+        if (attachment.role === "player" && attachment.playerId && room.mode === "solo" && room.phase === "playing"
+          && room.tag && "trail" in room.tag && room.phaseEndsAt !== null && now < room.phaseEndsAt) {
+          trailAction(room.tag.trail, attachment.playerId, message.action, now);
+        }
         return;
       }
       case "relayShake":
@@ -631,6 +640,9 @@ export class Room extends DurableObject<Env> {
         return;
       }
       advanceArena(room.tag, now, room.runs);
+      if ("trail" in room.tag && this.everyoneDone()) {
+        room.phaseEndsAt = Math.min(room.phaseEndsAt,now+2500);
+      }
       this.sendTag();
       this.queueStage();
       this.queueTag();
@@ -834,7 +846,8 @@ export class Room extends DurableObject<Env> {
       const room = this.room;
       if (!room) return;
       if (Date.now() >= room.expiresAt) return;
-      if (room.phase === "playing" && this.everyoneDone()) {
+      // 트레일은 queueTag에서 마지막 골인 장면을 보여 준 뒤 종료한다.
+      if (room.phase === "playing" && room.gameId !== "trail" && this.everyoneDone()) {
         this.endGame();
         void this.commit().then(() => this.schedule());
         return;
