@@ -12,7 +12,7 @@ export function newArena(kind: string, now: number, seed: number, count: number)
   if (kind === "trail") return { trail: newTrail(now,seed) };
   if (kind === "relay") return { relay: newRelay(now) };
   if (kind === "water") return { water: newWater(now, seed, count) };
-  if (kind === "drive") return { drive: { time: now, road: seed, drivers: {} } };
+  if (kind === "drive" || kind === "flight") return { drive: { time: now, road: seed, drivers: {},flight:kind==="flight" } };
   if (kind === "wall" || kind === "lava" || kind === "zombie") return { survival: newSurvival(kind, now, seed, count) };
   return newTag(now);
 }

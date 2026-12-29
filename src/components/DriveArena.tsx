@@ -1,9 +1,12 @@
 "use client";
 
-import { useEffect, useRef } from "react";
-import { GAP, roadRow, type DriveFrame } from "@/game/drive";
+import { useEffect, useRef, useState } from "react";
+import { mountDriveWorld, type RaceView } from "./DriveWorld";
+import {mountFlightWorld} from "./FlightWorld";
+import { GAP, flightRow, roadRow, type DriveFrame } from "@/game/drive";
 import type { TagLooks } from "@/game/protocol";
 import { AvatarArt } from "./AvatarArt";
+import { mountSea } from "./DriveSea";
 import css from "./DriveArena.module.css";
 
 type Car = DriveFrame["players"][number];
@@ -11,131 +14,270 @@ const depth = (d: number) => 24 / (24 + d);
 
 function Kart({ car, looks, main, ahead }: { car: Car; looks: TagLooks; main: boolean; ahead: number }) {
   const z = depth(ahead);
-  return <div className={css.kart} data-boost={car.speed>25} data-hit={car.speed<16} style={{
-    bottom: (80 - 56*z)+"%", left: (50 + car.x*27*z)+"%", width: 24*z+"%",
-    zIndex: main ? 120 : Math.round(z*100), opacity: main ? 1 : 0.75,
+  return <div className={css.kart} data-rival={!main} data-boost={car.speed>25} data-hit={car.speed<16} style={{
+    bottom: (76 - 52*z)+"%", left: (50 + car.x*27*z)+"%", width: 27*z+"%",
+    zIndex: main ? 120 : Math.round(z*100), opacity: main ? 1 : 0.94,
   }}>
     {!main && <span className={css.name}>{car.name}</span>}
-    <AvatarArt motion="play" avatar={looks[car.id]?.avatar ?? null} base={looks[car.id]?.avatarBase} className="absolute top-[12%] left-[3%] w-[94%] aspect-square" />
-    <svg viewBox="0 0 120 56" className="absolute inset-x-0 bottom-0 w-full">
-      <ellipse cx="60" cy="48" rx="57" ry="8" fill="#1c204c80"/>
-      {[4,92].map(x => <g key={x}>
-        <rect x={x} y="15" width="24" height="36" rx="7" fill="#151732"/>
-        <rect x={x+4} y="17" width="16" height="22" rx="5" fill="#373e60"/>
-      </g>)}
-      <path d="M14 22 Q14 6 42 8 H78 Q106 6 106 22 L101 42 Q60 55 19 42Z" fill={main?"#ff4156":"#148dff"} stroke="#202449" strokeWidth="3"/>
-      <path d="M20 20Q60 5 100 20M55 10V40M65 10V40" stroke="#fff4cd" strokeWidth="5" fill="none"/>
-      <rect x="25" y="23" width="70" height="17" rx="7" fill="#272247"/>
-      {[35,85].map(x=><circle key={x} cx={x} cy="31" r="6" fill="#fff287" stroke="#ff8e00" strokeWidth="2"/>)}
-      <path d="M46 33H74" stroke="#697296" strokeWidth="4"/>
-    </svg>
+    <AvatarArt motion="play" avatar={looks[car.id]?.avatar ?? null} base={looks[car.id]?.avatarBase} className="absolute top-[11%] left-0 w-full aspect-square" />
+    <span className={css.bodywork} />
   </div>;
 }
 
 // 24m 앞에서 도로 폭이 절반이 되는 투영을 차량과 코스에 함께 사용한다.
-function Track({ distance, seed }: {distance:number;seed:number}) {
+function Track({ view, seed,flight }: {view:RaceView;seed:number;flight:boolean}) {
+  const {car,looks,rivals}=view;
+  const [fallback,setFallback]=useState(false);
+  const model=useRef<HTMLCanvasElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
-  const goal = useRef(distance);
-  useEffect(() => { goal.current = distance; }, [distance]);
+  const seaCanvas=useRef<HTMLCanvasElement>(null);
+  const goal = useRef(view);
+  useEffect(() => { goal.current = view; }, [view]);
   useEffect(() => {
     const el = canvas.current!;
     const g = el.getContext("2d")!;
-    let d = goal.current;
+    const coneBody=new Path2D("M-22 -9L-5 -59Q0 -62 5 -59L22 -9Q0 -3 -22 -9");
+    const stripes=new Path2D("M-18 -20L-14 -31Q0 -27 14 -31L18 -20Q0 -16 -18 -20M-11 -40L-8 -49H8L11 -40Q0 -37 -11 -40");
+    const bolt=new Path2D("M3 -59L-16 -31H-3L-8 -13L16 -42H3L10 -59Z");
+    const reduced=matchMedia("(prefers-reduced-motion: reduce)");
+    const background=seaCanvas.current!;
+    const sea=flight?undefined:mountSea(background);
+    const layer=model.current!;
+    let world:ReturnType<typeof mountDriveWorld>;
+    try{world=flight?mountFlightWorld(layer,seed):mountDriveWorld(layer,seed);}catch{world=undefined;}
+    function lost(){
+      world?.dispose();world=undefined;layer.hidden=true;setFallback(true);
+    }
+    if(!world)lost();
+    layer.addEventListener("webglcontextlost",lost);
+    let d = goal.current.car.distance;
+    let lane=goal.current.car.x, hitAt=-Infinity, slowed=false;
     let timer = 0;
     let last = performance.now();
     function draw(now:number) {
-      d += (goal.current-d)*(1-Math.exp(-(now-last)/72));
+      const state=goal.current.car,blend=1-Math.exp(-(now-last)/72);
+      d += (state.distance-d)*blend;
+      lane+=(state.x-lane)*blend;
+      if(state.speed<16&&!slowed)hitAt=now;
+      slowed=state.speed<16;
       last = now;
       const w = el.clientWidth, h = el.clientHeight;
-      if (el.width !== 2*w || el.height !== 2*h) { el.width = 2*w; el.height = 2*h; }
-      g.setTransform(2,0,0,2,0,0);
+      if(!w||!h){timer=requestAnimationFrame(draw);return;}
+      if(background.hidden!==reduced.matches)background.hidden=reduced.matches;
+      if(!reduced.matches)sea?.draw(now,d,w,h);
+      // 고밀도 폰의 원본 픽셀을 사용하되 전광판에서는 버퍼 크기를 제한한다.
+      const ratio=Math.min(3,Math.max(2,window.devicePixelRatio),Math.sqrt(3600000/(w*h)));
+      const pw=Math.round(w*ratio),ph=Math.round(h*ratio);
+      if(el.width!==pw||el.height!==ph){el.width=pw;el.height=ph;}
+      g.setTransform(pw/w,0,0,ph/h,0,0);
       g.clearRect(0,0,w,h);
-      const point = (x:number, z:number) => [w*(.5+.27*x*z), h*(.2+.56*z)] as const;
-      function strip(l:number,r:number,far:number,near:number,color:string) {
+      const point = (x:number, z:number) => [w*(.5+.27*x*z), h*(.24+.52*z)] as const;
+      function strip(l:number,r:number,far:number,near:number,color:string|CanvasGradient) {
         g.beginPath();
         g.moveTo(...point(l,far)); g.lineTo(...point(r,far));
         g.lineTo(...point(r,near)); g.lineTo(...point(l,near));
         g.fillStyle = color; g.fill();
       }
-      strip(-1.66,1.66,0,1.5,"#ffedbd");
-      strip(-1.5,1.5,0,1.5,"#45446b");
-      for (let i=25;i>=-1;i--) {
-        const m = i*8-d%8;
-        const z = depth(m);
-        for (const sign of [-1,1]) {
-          strip(sign*1.5,sign*1.6,depth(m+4),z,"#ff595a");
-          strip(sign*.48,sign*.52,depth(m+4),z,"#fff8d7");
-          if ((Math.floor(d/8)+i)%4 === 0) {
-            g.font = Math.max(1,w*z*.29)+"px sans-serif";
-            g.textAlign = "center";
-            g.fillText("🌴", ...point(sign*2,z));
+      const anchor=world?.draw(goal.current,now,w,h,reduced.matches);
+      if(!world&&flight){
+        for(let i=4;i>=1;i--){
+          const row=Math.floor(d/GAP)+i,z=depth(row*GAP-d);
+          const {ring,altitude,hazard,hazardAltitude,wall,wallAltitude}=flightRow(seed,row);
+          g.save();g.translate(w*(.5+wall*z*.28),h*(.32+z*(.23-wallAltitude*.155)));
+          g.scale(w*z*.23,h*z*.127);
+          g.fillStyle="#d02a1d";g.fillRect(-.5,-.5,1,1);
+          g.fillStyle="#fff5da";g.rotate(.25);
+          for(let j=-2;j<=2;j++)g.fillRect(j*.17-.03,-.29,.06,.58);
+          g.restore();
+          for(const [x,y,bad] of [[ring,altitude,0],[hazard,hazardAltitude,1]]){
+            g.beginPath();g.arc(w*(.5+x*z*.28),h*(.32+z*(.23-y*.155)),w*z*.105,0,2*Math.PI);
+            g.strokeStyle=bad?"#e52648":"#ffbd22";g.lineWidth=8*z;g.stroke();
+            if(bad){g.fillStyle="#932138";g.fill();}
           }
+        }
+      }else if(!world){
+      const asphalt=g.createLinearGradient(0,h*.24,0,h);
+      asphalt.addColorStop(0,"#9cb4c7");
+      asphalt.addColorStop(.17,"#657896");
+      asphalt.addColorStop(.63,"#394765");
+      asphalt.addColorStop(1,"#253350");
+      strip(-1.7,1.7,0,1.5,"#243e62");
+      strip(-1.64,1.64,0,1.5,"#fff7dc");
+      strip(-1.51,1.51,0,1.5,asphalt);
+      for(const side of [-1,1]){
+        strip(side*1.46,side*1.49,0,1.5,"#ffc75c");
+        for(const lane of [.23,.77,1.23])
+          strip(side*(lane-.065),side*(lane+.065),0,1.5,"#0d183117");
+      }
+      for(let i=34;i>=-1;i--){
+        const m=i*8-d%8;
+        const z=depth(m),far=depth(m+4);
+        for(const side of [-1,1]){
+          strip(side*1.51,side*1.64,far,z,"#fe4941");
+          strip(side*.48,side*.52,far,z,"#fffff5");
+          if((Math.floor(d/8)+i)%2===0){
+            const [x,y]=point(side*1.69,z);
+            const size=w*z;
+            g.fillStyle="#194577";g.fillRect(x-size*.02,y-size*.11,size*.04,size*.115);
+            g.fillStyle="#fafbff";g.fillRect(x-size*.02,y-size*.11,size*.028,size*.1);
+            g.fillStyle="#ff842b";g.fillRect(x-size*.02,y-size*.075,size*.028,size*.032);
+          }
+        }
+      }
+      // 지평선에서 가드레일까지 끊김 없이 이어지는 교량 난간
+      for(const side of [-1,1]){
+        for(const [e,color] of [[.088,"#244567"],[.101,"#90bfdb"],[.11,"#f8ffff"]] as const){
+          const [x,y]=point(side*1.69,1.5);
+          g.fillStyle=color;g.beginPath();g.moveTo(w/2,h*.24);
+          g.lineTo(x,y-w*1.5*e);g.lineTo(x,y-w*1.5*(e-.016));g.fill();
         }
       }
       for (let i=4;i>=1;i--) {
         const row = Math.floor(d/GAP)+i;
         const { cone,turbo } = roadRow(seed,row);
         const z = depth(row*GAP-d);
+        if(row%2===0){
+          g.save();g.translate(...point(-cone-turbo,z));g.scale(z*w/400,z*w/400);
+          g.fillStyle="#6934ce";g.fillRect(-26,-52,52,52);g.fillStyle="#fff";
+          g.font="bold 42px Arial";g.textAlign="center";g.fillText("?",0,-10);g.restore();
+        }
         for (const x of [cone,turbo]) {
           g.save();g.translate(...point(x,z));g.scale(z*w/400,z*w/400);
           g.fillStyle="#242141aa";g.beginPath();g.ellipse(0,0,30,7,0,0,Math.PI*2);g.fill();
           if (x===cone) {
-            g.fillStyle="#ff641b";g.fillRect(-28,-9,56,10);
-            g.fill(new Path2D("M-21 -6L-5 -58H5L21 -6Z"));
-            g.fillStyle="#fff8df";g.fill(new Path2D("M-14 -24L-10 -37H10L14 -24Z"));
-          } else {
-            g.fillStyle="#12d9ee";g.strokeStyle="#fff";g.lineWidth=4;
+            const conePaint=g.createLinearGradient(-21,0,21,0);
+            conePaint.addColorStop(0,"#df3316");conePaint.addColorStop(.37,"#ffa525");
+            conePaint.addColorStop(.65,"#ff6112");conePaint.addColorStop(1,"#ac1a15");
+            g.fillStyle="#a32723";g.beginPath();g.roundRect(-29,-11,58,13,4);g.fill();
+            g.fillStyle="#ff8522";g.beginPath();g.roundRect(-29,-14,58,11,4);g.fill();
+            g.fillStyle=conePaint;g.fill(coneBody);
+            g.fillStyle="#fff9e7";g.fill(stripes);
+          }else{
+            const glow=g.createRadialGradient(-8,-49,2,0,-36,32);
+            glow.addColorStop(0,"#7ffffa");glow.addColorStop(.55,"#009eea");glow.addColorStop(1,"#4032ba");
+            g.fillStyle=glow;g.strokeStyle="#aaffff";g.lineWidth=3;
             g.beginPath();g.arc(0,-36,29,0,Math.PI*2);g.fill();g.stroke();
-            g.fillStyle="#ffeb42";g.fill(new Path2D("M3 -60L-16 -31H-3L-8 -12L16 -42H3L10 -60Z"));
+            g.fillStyle="#ffdb27";g.strokeStyle="#fff9b1";g.lineWidth=2;
+            g.fill(bolt);g.stroke(bolt);
           }
           g.restore();
         }
       }
+      }
+      if(!reduced.matches){
+        g.save();
+        const turbo=state.speed>25;
+        const [cx,cy]=anchor??point(lane,1);
+        if(turbo){
+          // 바깥쪽에만 속도 잔상을 남겨 중앙의 장애물은 또렷하게 유지한다.
+          for(let i=0;i<38;i++){
+            const f=(now/470+i*.618)%1;
+            const dx=(i%2?1:-1)*w*(.32+.26*f);
+            const dy=h*(.18+.54*(.5+.5*Math.sin(i*37)))*(.52+f);
+            g.globalAlpha=Math.sin(f*Math.PI)*.72;
+            g.strokeStyle=i%3?"#ffffff":"#79faff";g.lineWidth=1+f*2;
+            g.beginPath();g.moveTo(w*.5+dx,h*.24+dy);
+            g.lineTo(w*.5+dx*1.23,h*.24+dy*1.23);g.stroke();
+          }
+        }
+        const age=state.drift?(now%320)/460:(now-hitAt)/530;
+        if(flight&&age<1){
+          g.globalAlpha=.58*(1-age);
+          const edge=g.createLinearGradient(0,0,w,0);
+          edge.addColorStop(0,"#ff4614");edge.addColorStop(.23,"transparent");
+          edge.addColorStop(.77,"transparent");edge.addColorStop(1,"#ff4614");
+          g.fillStyle=edge;g.fillRect(0,0,w,h);
+        }
+        if(turbo||age<1){
+          for(let i=0;i<28;i++){
+            const side=i%2?1:-1;
+            const t=turbo?(now/340+i*.618)%1:age;
+            const x=cx+side*w*(.084+t*(turbo?.04:.18)*Math.abs(Math.cos(i)));
+            const y=cy+w*(turbo?t*.19:t*(t*.36-.24-.21*Math.sin(i)));
+            g.globalAlpha=1-t;
+            g.fillStyle=i%3===0?"white":turbo?"#50f6ff":"#ffb12b";
+            g.beginPath();g.arc(x,y,Math.max(1,w*.009*(1-t)),0,Math.PI*2);g.fill();
+          }
+        }
+        g.restore();
+      }
       timer=requestAnimationFrame(draw);
     }
     timer=requestAnimationFrame(draw);
-    return ()=>cancelAnimationFrame(timer);
-  },[seed]);
-  return <canvas ref={canvas} className="absolute inset-0 h-full w-full" />;
+    return ()=>{cancelAnimationFrame(timer);layer.removeEventListener("webglcontextlost",lost);world?.dispose();sea?.dispose();};
+  },[seed,flight]);
+  return <>
+    <canvas ref={seaCanvas} aria-hidden className="absolute inset-0 h-full w-full" />
+    <canvas ref={model} aria-hidden className="absolute inset-0 h-full w-full" />
+    <canvas ref={canvas} className="absolute inset-0 h-full w-full" />
+    {fallback&&!flight&&rivals.map(p=><Kart key={p.id} car={p} looks={looks} ahead={p.distance-car.distance} main={false}/>)}
+    {fallback&&flight&&<span className={css.plane} style={{left:(50+car.x*28)+"%",top:(55-car.altitude*15.5)+"%"}}>✈</span>}
+    {fallback&&!flight&&<Kart car={car} looks={looks} ahead={0} main />}
+  </>;
 }
 
-export function DriveArena({frame,looks,playerId,onMove}:{
+type Action="boost"|"drift"|"up"|"down"|"use";
+const keys:Record<string,Action>={ArrowUp:"up",ArrowDown:"down",KeyD:"drift",Space:"boost",KeyE:"use"};
+const heights=["저공","중간","고공"];
+export function DriveArena({frame,looks,playerId,onMove,onAction}:{
+  onAction?:(action:Action)=>void;
   frame:DriveFrame; looks:TagLooks; playerId?:string; onMove?:(x:number,y:number)=>void;
 }) {
-  const {players} = frame;
+  const {players,flight=false}=frame;
   const car = playerId ? players.find(p=>p.id===playerId) : players[0];
   useEffect(()=>{
     if (!onMove) return;
     function key(e:KeyboardEvent) {
-      if (e.repeat || !["ArrowLeft","ArrowRight"].includes(e.key)) return;
+      if(e.repeat||e.metaKey||e.ctrlKey||e.altKey)return;
+      if(keys[e.code]){
+        e.preventDefault();onAction?.(keys[e.code]);return;
+      }
+      if(!["ArrowLeft","ArrowRight"].includes(e.key))return;
       e.preventDefault();
       onMove?.(e.key==="ArrowLeft"?-1:1,0);
     }
     window.addEventListener("keydown",key);
     return ()=>window.removeEventListener("keydown",key);
-  },[onMove]);
-  if(!car) return <p>차량 준비 중…</p>;
+  },[onMove,onAction]);
+  if(!car) return <p>{flight?"비행기":"차량"} 준비 중…</p>;
+  const row=Math.floor(car.distance/GAP)+1;
+  const target=flightRow(frame.road,row);
+  const impact=car.impact?({wall:"벽",rim:"링 테두리",mine:"기뢰"})[car.impact]:null;
+  const hint=flight?"링 "+car.rings+"개 · 다음 "+["왼쪽","중앙","오른쪽"][target.ring+1]+" "+heights[target.altitude+1]+" "+Math.ceil(row*GAP-car.distance)+"m":
+    car.drift?"드리프트!":car.driftReady?"지금 좌우로 이동!":car.charge===100?"부스터 준비 완료":"드리프트 후 좌우 이동";
   const rank = 1+players.filter(p=>Math.floor(p.distance)>Math.floor(car.distance)).length;
   const places: number[] = [];
   players.forEach((p,i) => places.push(i && Math.floor(p.distance) === Math.floor(players[i-1].distance) ? places[i-1] : i+1));
   const occupied = new Set<string>();
   const rivals = players.filter(p=>{
     const gap=p.distance-car.distance;
-    const tile=Math.round(p.x)+":"+Math.floor(gap/10);
-    if (p===car || gap<0 || gap>110 || (gap<8 && Math.abs(car.x-p.x)<.6) || occupied.has(tile)) return false;
+    const tile=p.altitude+":"+Math.round(p.x)+":"+Math.floor(gap/10);
+    if (p===car || gap<0 || gap>110 || (gap<8 && car.altitude===p.altitude && Math.abs(car.x-p.x)<.6) || occupied.has(tile)) return false;
     occupied.add(tile);
     return true;
   });
   return <div className={css.layout}>
-    <div className={css.track} aria-label="해안도로 경기장">
-      <div className={css.sun}/>
-      <Track distance={car.distance} seed={frame.road}/>
-      {rivals.map(p=><Kart key={p.id} car={p} looks={looks} ahead={p.distance-car.distance} main={false}/>)}
-      <Kart car={car} looks={looks} ahead={0} main />
-      <div className={css.hud}><span>{rank}위 / {players.length}명</span><span>{Math.floor(car.distance)} m</span><span>{Math.round(car.speed*3.6)} km/h</span></div>
-      <div className={css.status}>{car.speed>25 ? "⚡ 터보!" : car.speed<16 ? "충돌! 감속 중" : playerId ? "⚡ 가속  ·  콘 피하기" : car.name+" 선두"}</div>
-      {onMove && <div className={css.controls}>{[-1,1].map(x=><button key={x} aria-label={x<0?"왼쪽 차선":"오른쪽 차선"}
-        onPointerDown={e=>{if(e.button===0) onMove(x,0);}} onClick={e=>{if(e.detail===0)onMove(x,0);}}>{x<0?"◀":"▶"}</button>)}</div>}
+    <div className={css.track} data-flight={flight} aria-label={flight?"스카이 윙스 경기장":"해안도로 경기장"}>
+      <Track key={frame.road} flight={flight} view={{car,looks,rivals}} seed={frame.road}/>
+      <div className={css.hud}>
+        <span className={css.driver}>
+          <AvatarArt avatar={looks[car.id]?.avatar??null} base={looks[car.id]?.avatarBase} className={css.portrait}/>
+          {rank}위 / {players.length}명
+        </span>
+        <span>{Math.floor(car.distance)} m</span><span>{Math.round(car.speed*3.6)} km/h</span>
+      </div>
+      <div className={css.hint}>{flight?"현재 "+heights[Math.round(car.altitude)+1]+" · ":""}{hint}</div>
+      <div className={css.status} data-impact={!!impact}>{impact?impact+" 충돌 · 감속 중":car.speed<16?"충돌! 감속 중":car.boostMs>0?"⚡ 터보!":car.shieldMs>0?"방패 "+(car.shieldMs/1000).toFixed(1)+"초":playerId?"":car.name+" 선두"}</div>
+      {onMove&&<div className={css.controls}>
+        <button aria-label="왼쪽 차선" onClick={()=>onMove(-1,0)}>◀</button>
+        {flight?<><button onClick={()=>onAction?.("up")}>▲<small>상승</small></button><button onClick={()=>onAction?.("down")}>▼<small>하강</small></button></>:
+          <button aria-pressed={car.driftReady} onClick={()=>onAction?.("drift")}>드리프트<small>{car.driftReady?"방향 선택":"D"}</small></button>}
+        <button className={css.boost} disabled={car.charge!==100||car.boostMs>0} onClick={()=>onAction?.("boost")}>부스터<small>{car.charge}%</small></button>
+        <button disabled={!car.item||(car.item==="shield"?car.shieldMs>0:car.boostMs>0)} onClick={()=>onAction?.("use")}>
+          {car.item==="boost"?"터보":car.item==="shield"?"방패":"아이템"}<small>{car.item?"사용":"비어 있음"}</small>
+        </button>
+        <button aria-label="오른쪽 차선" onClick={()=>onMove(1,0)}>▶</button>
+      </div>}
     </div>
     {!playerId && <aside className={css.ranks}><h2>실시간 순위 · {players.length}명</h2>
       {players.map((p,i)=><div key={p.id}><b>{places[i]}</b><AvatarArt avatar={looks[p.id]?.avatar ?? null} base={looks[p.id]?.avatarBase} className="size-10"/><span className="flex-1 truncate">{p.name}</span>{Math.floor(p.distance)} m</div>)}
