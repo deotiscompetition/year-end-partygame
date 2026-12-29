@@ -261,6 +261,11 @@ export function createPlane(look: Look | undefined,main:boolean){
   for(const side of sides){
     body.box(paint,side*1.25,.05,.05,2.34,.16,1.15,.08,0,-side*.17,side*.08);
     body.box(pearl,side*1.97,.12,.17,.39,.17,1.16,.08,0,-side*.17,side*.08);
+    body.box(ink,side*1.63,.1,.11,.095,.17,1.16,.032,0,-side*.17,side*.08);
+    body.box(trim,side*1.78,.11,.14,.09,.17,1.16,.032,0,-side*.17,side*.08);
+    body.add(new THREE.SphereGeometry(.082,10,8),side<0?"#ff3050":"#35ffd1",side*2.42,.3,.74);
+    body.add(new THREE.TorusGeometry(.18,.034,8,20),trim,side*1.02,.12,.55);
+    body.box(trim,side*.88,.096,1.41,.12,.136,.52,.03,0,-side*.24);
     body.box(trim,side*2.38,.205,.25,.14,.35,1.1,.066,0,0,-side*.29);
     body.box(paint,side*.59,.09,1.33,1.05,.12,.53,.056,0,-side*.24);
     body.add(new THREE.CylinderGeometry(.205,.205,1.31,16),pearl,side*1.02,.12,-.16,PI/2);
@@ -279,14 +284,25 @@ export function createPlane(look: Look | undefined,main:boolean){
   const exhaust=new THREE.Mesh(new THREE.ConeGeometry(.14,1,14),jet);
   exhaust.rotation.x=PI/2;exhaust.position.set(1.02,.12,1.04);
   const left=exhaust.clone();left.position.x=-1.02;
+  const vapor=new THREE.MeshBasicMaterial({color:0xe2ffff,transparent:true,depthWrite:false});
+  const trail=new THREE.Mesh(new THREE.ConeGeometry(.041,1,8),vapor);
+  trail.rotation.x=PI/2;
+  const port=trail.clone();
+  root.add(port,trail);
   root.add(fuselage,rotor,pilot,exhaust,left);
   return {root,update(distance:number,speed:number,steer:number,time:number){
+    const length=(speed>25?3.5:.65)+Math.abs(steer)*1.7;
+    vapor.opacity=Math.min(.66,length*.14);
+    port.scale.y=trail.scale.y=length;
+    port.position.set(-2.37,.24,.72+length/2);
+    trail.position.set(2.37,.24,.72+length/2);
     rotor.rotation.z=distance*1.7;
     pilot.rotation.z=.13*steer;
     left.visible=exhaust.visible=speed>25;
     left.scale.y=exhaust.scale.y=1+.13*Math.sin(time*52);
   },dispose(){
     root.removeFromParent();
+    vapor.dispose();trail.geometry.dispose();
     for(const m of [fuselage,rotor,pilot,face,exhaust])m.geometry.dispose();
     face.material.map?.dispose();face.material.dispose();material.dispose();jet.dispose();
   }};

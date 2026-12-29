@@ -46,3 +46,37 @@
 @media(max-height:480px){.status{bottom:22%}.hint{top:2%;left:25%;transform:none;font-size:11px}.hud>span:nth-child(2){visibility:hidden}}
 
 .track[data-flight=true]{background:#86dfff url("/flight-canyon.svg") center/100% 100% no-repeat}
+
+.track[data-flight=true] .controls{gap:3%;align-items:center;pointer-events:none}
+.track[data-flight=true] .controls button,.stick{pointer-events:auto;touch-action:none;user-select:none}
+.track[data-flight=true] .controls button{
+  flex:none;width:clamp(56px,min(18vw,17dvh),88px);height:auto;aspect-ratio:1;border-radius:50%;
+  font-size:clamp(12px,3vw,16px);border:2px solid #cdf8ff;box-shadow:0 4px 14px #08173866,inset 0 0 0 4px #ffffff21
+}
+.track[data-flight=true] .controls button:disabled{background:#0b224add;border-color:#a3cbeeaa}
+.stick{
+  width:clamp(92px,min(33vw,28dvh),145px);aspect-ratio:1;display:grid;place-items:center;
+  position:relative;border-radius:50%;margin-right:auto;border:2px solid #d4faffcc;
+  background:radial-gradient(circle,#03183eaf 47%,#5ad4ff99 48%,#08204fbf 51%);
+  box-shadow:0 4px 14px #08173866,inset 0 0 15px #00bfff77;cursor:grab
+}
+.stick:before{content:"";position:absolute;inset:4%;border-radius:50%;background:repeating-conic-gradient(from -3deg,#efffff 0deg 6deg,transparent 6deg 90deg);mask:radial-gradient(circle,transparent 56%,black 57%)}
+.stick span{pointer-events:none;display:grid;place-items:center;width:42%;aspect-ratio:1;border-radius:50%;
+  transform:translate(var(--dx,0%),var(--dy,0%));font-size:23px;color:white;
+  border:2px solid #dcffff;background:radial-gradient(circle at 40% 20%,#88f8ff,#1689ed 51%,#1740a0 85%);box-shadow:0 4px 10px #04102db3}
+.stick:active{cursor:grabbing}
+.track[data-flight=true] .status{top:clamp(82px,16%,125px);bottom:auto;left:50%}
+@media(max-height:480px){.track[data-flight=true] .status{top:16%}}
+
+@media(orientation:landscape){
+  .track[data-flight=false]{background-image:url("/drive-coast.webp")}
+  .track[data-flight=false] .controls{max-width:1050px;gap:1.2%;pointer-events:none}
+  .track[data-flight=false] .controls button{flex:none;width:clamp(52px,10vw,108px);height:clamp(48px,15dvh,88px);pointer-events:auto}
+  .track[data-flight=false] .controls button:nth-child(2){margin-right:auto}
+  .track[data-flight=false] .status{top:19%;bottom:auto}
+}
+
+.edgeFlash{position:absolute;inset:0;pointer-events:none;background:linear-gradient(to left,#ff3a00ac,transparent 24%);animation:contact .4s ease-out forwards}
+.edgeFlash[data-left=true]{transform:scaleX(-1)}
+@keyframes contact{to{opacity:0}}
+@media(prefers-reduced-motion:reduce){.edgeFlash{display:none}}

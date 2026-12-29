@@ -7,6 +7,7 @@ import { GAP, flightRow, roadRow, type DriveFrame } from "@/game/drive";
 import type { TagLooks } from "@/game/protocol";
 import { AvatarArt } from "./AvatarArt";
 import { mountSea } from "./DriveSea";
+import { FlightStick } from "./FlightStick";
 import css from "./DriveArena.module.css";
 
 type Car = DriveFrame["players"][number];
@@ -66,7 +67,9 @@ function Track({ view, seed,flight }: {view:RaceView;seed:number;flight:boolean}
       if(background.hidden!==reduced.matches)background.hidden=reduced.matches;
       if(!reduced.matches)sea?.draw(now,d,w,h);
       // 고밀도 폰의 원본 픽셀을 사용하되 전광판에서는 버퍼 크기를 제한한다.
-      const ratio=Math.min(3,Math.max(2,window.devicePixelRatio),Math.sqrt(3600000/(w*h)));
+      const ratio=world
+        ?Math.min(1.5,window.devicePixelRatio,Math.sqrt(1600000/(w*h)))
+        :Math.min(3,Math.max(2,window.devicePixelRatio),Math.sqrt(3600000/(w*h)));
       const pw=Math.round(w*ratio),ph=Math.round(h*ratio);
       if(el.width!==pw||el.height!==ph){el.width=pw;el.height=ph;}
       g.setTransform(pw/w,0,0,ph/h,0,0);
@@ -153,6 +156,8 @@ function Track({ view, seed,flight }: {view:RaceView;seed:number;flight:boolean}
             g.fillStyle=conePaint;g.fill(coneBody);
             g.fillStyle="#fff9e7";g.fill(stripes);
           }else{
+            g.fillStyle="#006bfd";g.fillRect(-41,-5,82,20);
+            g.fillStyle="#fff";g.fillText("▲▲", -16,10);
             const glow=g.createRadialGradient(-8,-49,2,0,-36,32);
             glow.addColorStop(0,"#7ffffa");glow.addColorStop(.55,"#009eea");glow.addColorStop(1,"#4032ba");
             g.fillStyle=glow;g.strokeStyle="#aaffff";g.lineWidth=3;
@@ -181,7 +186,7 @@ function Track({ view, seed,flight }: {view:RaceView;seed:number;flight:boolean}
           }
         }
         const age=state.drift?(now%320)/460:(now-hitAt)/530;
-        if(flight&&age<1){
+        if((flight||state.edgeHit)&&age<1){
           g.globalAlpha=.58*(1-age);
           const edge=g.createLinearGradient(0,0,w,0);
           edge.addColorStop(0,"#ff4614");edge.addColorStop(.23,"transparent");
@@ -189,14 +194,15 @@ function Track({ view, seed,flight }: {view:RaceView;seed:number;flight:boolean}
           g.fillStyle=edge;g.fillRect(0,0,w,h);
         }
         if(turbo||age<1){
+          const span=anchor?h:w;
           for(let i=0;i<28;i++){
             const side=i%2?1:-1;
             const t=turbo?(now/340+i*.618)%1:age;
-            const x=cx+side*w*(.084+t*(turbo?.04:.18)*Math.abs(Math.cos(i)));
-            const y=cy+w*(turbo?t*.19:t*(t*.36-.24-.21*Math.sin(i)));
+            const x=cx+side*span*((anchor?(flight?.064:turbo?.04:.092):.084)+t*(turbo?.022:.13)*Math.abs(Math.cos(i)));
+            const y=cy+span*(turbo?t*.14:t*(t*.36-.24-.21*Math.sin(i)));
             g.globalAlpha=1-t;
             g.fillStyle=i%3===0?"white":turbo?"#50f6ff":"#ffb12b";
-            g.beginPath();g.arc(x,y,Math.max(1,w*.009*(1-t)),0,Math.PI*2);g.fill();
+            g.beginPath();g.arc(x,y,Math.max(1,span*.006*(1-t)),0,Math.PI*2);g.fill();
           }
         }
         g.restore();
@@ -228,6 +234,7 @@ export function DriveArena({frame,looks,playerId,onMove,onAction}:{
   useEffect(()=>{
     if (!onMove) return;
     function key(e:KeyboardEvent) {
+      if(flight&&e.code!=="Space"&&e.code!=="KeyE")return;
       if(e.repeat||e.metaKey||e.ctrlKey||e.altKey)return;
       if(keys[e.code]){
         e.preventDefault();onAction?.(keys[e.code]);return;
@@ -238,11 +245,11 @@ export function DriveArena({frame,looks,playerId,onMove,onAction}:{
     }
     window.addEventListener("keydown",key);
     return ()=>window.removeEventListener("keydown",key);
-  },[onMove,onAction]);
+  },[onMove,onAction,flight]);
   if(!car) return <p>{flight?"비행기":"차량"} 준비 중…</p>;
   const row=Math.floor(car.distance/GAP)+1;
   const target=flightRow(frame.road,row);
-  const impact=car.impact?({wall:"벽",rim:"링 테두리",mine:"기뢰"})[car.impact]:null;
+  const impact=car.edgeHit?(car.edgeHit==="rail"?"가드레일":"절벽"):car.impact?({wall:"벽",rim:"링 테두리",mine:"기뢰"})[car.impact]:null;
   const hint=flight?"링 "+car.rings+"개 · 다음 "+["왼쪽","중앙","오른쪽"][target.ring+1]+" "+heights[target.altitude+1]+" "+Math.ceil(row*GAP-car.distance)+"m":
     car.drift?"드리프트!":car.driftReady?"지금 좌우로 이동!":car.charge===100?"부스터 준비 완료":"드리프트 후 좌우 이동";
   const rank = 1+players.filter(p=>Math.floor(p.distance)>Math.floor(car.distance)).length;
@@ -251,14 +258,15 @@ export function DriveArena({frame,looks,playerId,onMove,onAction}:{
   const occupied = new Set<string>();
   const rivals = players.filter(p=>{
     const gap=p.distance-car.distance;
-    const tile=p.altitude+":"+Math.round(p.x)+":"+Math.floor(gap/10);
-    if (p===car || gap<0 || gap>110 || (gap<8 && car.altitude===p.altitude && Math.abs(car.x-p.x)<.6) || occupied.has(tile)) return false;
+    const tile=Math.round(p.altitude)+":"+Math.round(p.x)+":"+Math.floor(gap/10);
+    if (p===car || gap<0 || gap>110 || (gap<8 && Math.abs(car.altitude-p.altitude)<.55 && Math.abs(car.x-p.x)<.6) || occupied.has(tile)) return false;
     occupied.add(tile);
     return true;
   });
   return <div className={css.layout}>
     <div className={css.track} data-flight={flight} aria-label={flight?"스카이 윙스 경기장":"해안도로 경기장"}>
       <Track key={frame.road} flight={flight} view={{car,looks,rivals}} seed={frame.road}/>
+      {car.edgeHit&&<div className={css.edgeFlash} data-left={car.x<0} aria-hidden/>}
       <div className={css.hud}>
         <span className={css.driver}>
           <AvatarArt avatar={looks[car.id]?.avatar??null} base={looks[car.id]?.avatarBase} className={css.portrait}/>
@@ -269,14 +277,14 @@ export function DriveArena({frame,looks,playerId,onMove,onAction}:{
       <div className={css.hint}>{flight?"현재 "+heights[Math.round(car.altitude)+1]+" · ":""}{hint}</div>
       <div className={css.status} data-impact={!!impact}>{impact?impact+" 충돌 · 감속 중":car.speed<16?"충돌! 감속 중":car.boostMs>0?"⚡ 터보!":car.shieldMs>0?"방패 "+(car.shieldMs/1000).toFixed(1)+"초":playerId?"":car.name+" 선두"}</div>
       {onMove&&<div className={css.controls}>
-        <button aria-label="왼쪽 차선" onClick={()=>onMove(-1,0)}>◀</button>
-        {flight?<><button onClick={()=>onAction?.("up")}>▲<small>상승</small></button><button onClick={()=>onAction?.("down")}>▼<small>하강</small></button></>:
-          <button aria-pressed={car.driftReady} onClick={()=>onAction?.("drift")}>드리프트<small>{car.driftReady?"방향 선택":"D"}</small></button>}
+        {flight?<FlightStick move={onMove}/>:<>
+          <button aria-label="왼쪽 차선" onClick={()=>onMove(-1,0)}>◀</button>
+          <button aria-pressed={car.driftReady} onClick={()=>onAction?.("drift")}>드리프트<small>{car.driftReady?"방향 선택":"D"}</small></button></>}
         <button className={css.boost} disabled={car.charge!==100||car.boostMs>0} onClick={()=>onAction?.("boost")}>부스터<small>{car.charge}%</small></button>
         <button disabled={!car.item||(car.item==="shield"?car.shieldMs>0:car.boostMs>0)} onClick={()=>onAction?.("use")}>
           {car.item==="boost"?"터보":car.item==="shield"?"방패":"아이템"}<small>{car.item?"사용":"비어 있음"}</small>
         </button>
-        <button aria-label="오른쪽 차선" onClick={()=>onMove(1,0)}>▶</button>
+        {!flight&&<button aria-label="오른쪽 차선" onClick={()=>onMove(1,0)}>▶</button>}
       </div>}
     </div>
     {!playerId && <aside className={css.ranks}><h2>실시간 순위 · {players.length}명</h2>

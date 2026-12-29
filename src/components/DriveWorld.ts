@@ -1,3 +1,4 @@
+import {raceResolution} from "./raceResolution";
 import * as T from "three";
 import {GAP,roadRow,type DriveFrame} from "@/game/drive";
 import type {TagLooks} from "@/game/protocol";
@@ -39,7 +40,7 @@ function pavement(){
   for(const x of [345,679])g.fillRect(x-5,50,10,550);
   g.fillStyle="#ffc548";for(const x of [17,997])g.fillRect(x,0,10,1024);
   const map=new T.CanvasTexture(c);map.colorSpace=T.SRGBColorSpace;
-  map.wrapT=T.RepeatWrapping;map.anisotropy=4;
+  map.wrapT=T.RepeatWrapping;map.anisotropy=8;
   return map;
 }
 
@@ -86,6 +87,21 @@ export function mountDriveWorld(canvas:HTMLCanvasElement,seed:number){
   const mystery=new T.MeshBasicMaterial({map:texture});
   const bolt=new T.Shape();
   bolt.moveTo(.08,.63);for(const [x,y] of [[-.39,-.05],[-.08,-.05],[-.2,-.62],[.4,.11],[.08,.11],[.23,.63]])bolt.lineTo(x,y);
+  // The lead edge of each pad sits exactly on the server crossing plane.
+  const pad=document.createElement("canvas");pad.width=256;pad.height=512;
+  const paint=pad.getContext("2d")!;
+  const glow=paint.createLinearGradient(0,0,256,0);
+  for(const [offset,color] of [[0,"#70ffff"],[.06,"#0870fd"],[.5,"#093fbb"],[.94,"#0870fd"],[1,"#70ffff"]] as const)
+    glow.addColorStop(offset,color);
+  paint.fillStyle=glow;paint.fillRect(0,0,256,512);
+  paint.strokeStyle="#a2ffff";paint.lineWidth=6;paint.strokeRect(5,5,246,502);
+  for(let j=0;j<3;j++){
+    paint.beginPath();paint.moveTo(24,144+j*148);paint.lineTo(128,59+j*148);paint.lineTo(232,144+j*148);
+    paint.strokeStyle=j===2?"#fff583":"#e1ffff";paint.lineWidth=36;paint.stroke();
+  }
+  const arrows=new T.CanvasTexture(pad);arrows.colorSpace=T.SRGBColorSpace;arrows.anisotropy=8;
+  const padMaterial=new T.MeshBasicMaterial({map:arrows});
+  const padGeometry=new T.PlaneGeometry(3.46,4.4).rotateX(-Math.PI/2);
   const items=Array.from({length:4},()=>{
     const cone=new T.Group(),boost=new T.Group();
     const foot=new T.Mesh(box,orange);foot.scale.set(1.45,.16,1.45);foot.position.y=.1;cone.add(foot,shadow(2.4,2.3));
@@ -99,9 +115,11 @@ export function mountDriveWorld(canvas:HTMLCanvasElement,seed:number){
     const icon=new T.Mesh(new T.ExtrudeGeometry(bolt,{depth:.08,bevelSize:.025,bevelThickness:.02,bevelSegments:2}),gold);
     icon.position.z=.12;coin.add(rim,disc,icon);boost.add(coin,shadow(2.2,1.65));scene.add(cone,boost);
     const crate=new T.Mesh(box,mystery);crate.scale.setScalar(1.5);scene.add(crate);
-    return {cone,boost,coin,crate};
+    const zone=new T.Mesh(padGeometry,padMaterial);
+    scene.add(zone);
+    return {cone,boost,coin,crate,zone};
   });
-  type Vehicle={kart:ReturnType<typeof createKart>;shade:T.Mesh;lane:number;distance:number;look:TagLooks[string];main:boolean;name:HTMLSpanElement};
+  type Vehicle={kart:ReturnType<typeof createKart>;shade:T.Mesh;lane:number;distance:number;steer:number;slide:number;look:TagLooks[string];main:boolean;name:HTMLSpanElement};
   const cars=new Map<string,Vehicle>();
   function remove(v:Vehicle){
     scene.remove(v.kart.root,v.shade);v.kart.dispose();v.name.remove();
@@ -111,18 +129,22 @@ export function mountDriveWorld(canvas:HTMLCanvasElement,seed:number){
     locate(pose,d,s,x,y);pose.scale.set(w,h,length);pose.updateMatrix();
     blocks.setMatrixAt(index,pose.matrix);blocks.setColorAt(index++,color.setHex(hex));
   }
+  const resolution=raceResolution();
+  let sample:Car|undefined,received=0;
   let d=0,owner="",follow=0,boost=0,last=0;
   const projected=new T.Vector3();
   function draw({car,looks,rivals}:RaceView,now:number,w:number,h:number,reduced:boolean){
     const dt=Math.min(100,now-last);last=now;
     const smooth=1-Math.exp(-dt/65);
     if(owner!==car.id){d=car.distance;follow=car.x;owner=car.id;}
-    d+=(car.distance-d)*smooth;
-    const ratio=Math.min(devicePixelRatio,2,Math.sqrt(1900000/(w*h)));
+    if(sample!==car){sample=car;received=now;}
+    const lead=Math.min(.1,Math.max(0,now-received)*.001);
+    d+=(car.distance+car.speed*lead-d)*smooth;
+    const ratio=resolution(w,h,dt);
     const width=Math.round(w*ratio),height=Math.round(h*ratio);
     if(canvas.width!==width||canvas.height!==height)renderer.setSize(width,height,false);
     follow+=(car.x-follow)*(1-Math.exp(-dt/115));
-    boost+=((car.speed>25&&!reduced?1:0)-boost)*smooth;
+    boost+=((car.speed>25&&!reduced?1:0)-boost)*(1-Math.exp(-dt/205));
     camera.aspect=w/h;camera.fov=58+boost*4;camera.updateProjectionMatrix();
     locate(camera,d,d-8.6,follow*laneWidth*.86,4.95);
     camera.rotation.set(-.285+Math.atan((slope(d+12)-slope(d))/12),yaw(d+3),0,"YXZ");
@@ -146,7 +168,7 @@ export function mountDriveWorld(canvas:HTMLCanvasElement,seed:number){
         block(s+1,side*5.82,.06,.54,.24,2.37,s%4===0?0xff4428:0xfff4dc);
         block(s+1,side*6.12,.83,.17,.24,2.42,0xb3dbf4);
         block(s+1,side*6.12,.49,.13,.12,2.42,0x365483);
-        if(i%2===0){
+        if(s%4===0){
           block(s,side*6.1,.42,.24,1.22,.25,0x203c63);
           block(s,side*6.1,1.06,.26,.15,.27,0xffad25);
         }
@@ -168,8 +190,11 @@ export function mountDriveWorld(canvas:HTMLCanvasElement,seed:number){
     pos.needsUpdate=true;map.repeat.y=200/12;map.offset.y=-(start+200)/12;
     blocks.count=index;blocks.instanceMatrix.needsUpdate=true;blocks.instanceColor!.needsUpdate=true;
     for(let i=0;i<items.length;i++){
-      const row=Math.floor(d/GAP)+i+1,{cone,turbo}=roadRow(seed,row);
+      const row=Math.floor(car.distance/GAP)+i+1,{cone,turbo}=roadRow(seed,row);
       const item=items[i];
+      const padRow=i===items.length-1?row-items.length:row;
+      item.zone.visible=padRow>0;
+      locate(item.zone,d,padRow*GAP+2.2,roadRow(seed,padRow).turbo*laneWidth,.082);
       locate(item.cone,d,row*GAP,cone*laneWidth,.035);
       locate(item.boost,d,row*GAP,turbo*laneWidth,.035);
       item.crate.visible=row%2===0;
@@ -188,14 +213,17 @@ export function mountDriveWorld(canvas:HTMLCanvasElement,seed:number){
         const name=document.createElement("span");name.textContent=p.name;
         name.style.cssText="position:absolute;transform:translate(-50%,-100%);background:#0a1d43da;color:white;padding:2px 6px;border-radius:9px;white-space:nowrap;font-size:12px;pointer-events:none";
         if(!main)canvas.parentElement?.append(name);
-        v={kart:createKart(look,main),shade:shadow(3.55,4.4),distance:p.distance,lane:p.x,look,main,name};
+        v={kart:createKart(look,main),shade:shadow(3.55,4.4),distance:p.distance,lane:p.x,steer:0,slide:0,look,main,name};
         cars.set(p.id,v);scene.add(v.kart.root,v.shade);
       }
-      const steer=T.MathUtils.clamp((p.x-v.lane)*2.6,-1,1);
-      v.lane+=(p.x-v.lane)*smooth;v.distance=main?d:v.distance+(p.distance-v.distance)*smooth;
+      const turn=T.MathUtils.clamp((p.x-v.lane)*2.6,-1,1);
+      v.steer+=(turn-v.steer)*(1-Math.exp(-dt/82));
+      v.slide+=(p.drift-v.slide)*(1-Math.exp(-dt/105));
+      const steer=v.steer;
+      v.lane+=(p.x-v.lane)*smooth;v.distance=main?d:v.distance+(p.distance+p.speed*lead-v.distance)*smooth;
       const root=v.kart.root;
       locate(root,d,v.distance,v.lane*laneWidth,.035);
-      root.rotateY(p.drift?-p.drift*.82:-steer*.46);root.rotateZ(steer*.052);
+      root.rotateY(-v.slide*.82-steer*.46*(1-Math.abs(v.slide)));root.rotateZ(steer*.052);
       if(main){shield.visible=p.shieldMs>0;shield.position.copy(root.position);shield.position.y+=.9;}
       v.kart.update(v.distance,p.speed,steer,reduced?0:now*.001);
       locate(v.shade,d,v.distance,v.lane*laneWidth-.12,.055);
@@ -211,6 +239,7 @@ export function mountDriveWorld(canvas:HTMLCanvasElement,seed:number){
   }
   return {draw,dispose(){
     cars.forEach(remove);
+    arrows.dispose();padMaterial.dispose();
     shield.material.dispose();texture.dispose();mystery.dispose();
     scene.traverse(obj=>{if(obj instanceof T.Mesh)obj.geometry.dispose();});
     for(const obj of [map,shadowMap,shade,plane,orange,white,gold,blue,blocks,blocks.material,surface.material])obj.dispose();

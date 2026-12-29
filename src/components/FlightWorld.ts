@@ -1,3 +1,4 @@
+import {raceResolution} from "./raceResolution";
 import * as T from "three";
 import {flightRow,GAP} from "@/game/drive";
 import {createCanyon,canyonX,riverY} from "./FlightCanyon";
@@ -9,18 +10,30 @@ export function mountFlightWorld(canvas:HTMLCanvasElement,seed:number){
   if(!context)return;
   const renderer=new T.WebGLRenderer({canvas,context,alpha:true,antialias:true});
   const scene=new T.Scene(),camera=new T.PerspectiveCamera(56,1,.1,180);
-  scene.fog=new T.FogExp2(0xffecd2,.012);
+  scene.fog=new T.FogExp2(0xc3e1f7,.011);
+  // Extend the panorama below the horizon so it also fills the reflected sky.
+  const sky=document.createElement("canvas");sky.width=1774;sky.height=2218;
+  const ctx=sky.getContext("2d")!;
+  ctx.fillStyle="#a3d7ef";ctx.fillRect(0,0,sky.width,sky.height);
+  const skyMap=new T.CanvasTexture(sky);skyMap.colorSpace=T.SRGBColorSpace;scene.background=skyMap;
+  const mountain=new Image();
+  mountain.onload=()=>{
+    ctx.drawImage(mountain,0,0,1774,887);
+    const fade=ctx.createLinearGradient(0,355,0,824);
+    fade.addColorStop(0,"#accfe500");fade.addColorStop(.48,"#acd6f291");fade.addColorStop(1,"#a3d7ef");
+    ctx.fillStyle=fade;ctx.fillRect(0,355,1774,532);
+    skyMap.needsUpdate=true;
+  };
+  mountain.src="/flight-sky.webp";
   const canyon=createCanyon(scene,seed);
   const sun=new T.DirectionalLight(0xfff4de,2.4);
-  sun.position.set(7,12,4);scene.add(sun,new T.HemisphereLight(0xfff5d4,0xb2c3ea,1.43));
-  const clouds=new T.InstancedMesh(new T.SphereGeometry(1,12,8),new T.MeshLambertMaterial({color:0xe8faff}),60);
-  clouds.frustumCulled=false;scene.add(clouds);
+  sun.position.set(8,12,3);scene.add(sun,new T.HemisphereLight(0xfffaf1,0x829cc8,1.24));
   const pose=new T.Object3D(),projected=new T.Vector3();
   const amber=new T.MeshStandardMaterial({color:0xffae09,emissive:0x9c4500});
   const light=new T.MeshBasicMaterial({color:0xfffee4});
   const danger=new T.MeshPhongMaterial({color:0xff2245});
   const dark=new T.MeshPhongMaterial({color:0x2b193e});
-  const course=new T.InstancedMesh(new T.BoxGeometry(),new T.MeshLambertMaterial(),40);
+  const course=new T.InstancedMesh(new T.BoxGeometry(),new T.MeshLambertMaterial(),44);
   course.frustumCulled=false;scene.add(course);
   const tint=new T.Color();
   function panel(x:number,y:number,z:number,width:number,height:number,depth:number,color:number,angle=0){
@@ -37,6 +50,12 @@ export function mountFlightWorld(canvas:HTMLCanvasElement,seed:number){
   const shadow=new T.Mesh(new T.PlaneGeometry(7,5).rotateX(-Math.PI/2),
     new T.MeshBasicMaterial({map:shadowMap,transparent:true,opacity:.42,depthWrite:false}));
   scene.add(shadow);
+  const flash=new T.Shape();
+  flash.moveTo(.12,.6);flash.lineTo(-.39,-.06);flash.lineTo(-.06,-.06);
+  flash.lineTo(-.18,-.58);flash.lineTo(.39,.12);flash.lineTo(.08,.12);flash.closePath();
+  const mark=new T.ShapeGeometry(flash);
+  const medallion=new T.CircleGeometry(.73,32);
+  const badge=new T.MeshBasicMaterial({color:0x0364eb});
   const gates=Array.from({length:4},()=>{
     const ring=new T.Group(),mine=new T.Group();
     ring.add(new T.Mesh(new T.TorusGeometry(2.42,.26,12,56),amber),
@@ -54,48 +73,57 @@ export function mountFlightWorld(canvas:HTMLCanvasElement,seed:number){
       bar.position.z=1.08;bar.rotation.z=angle;mine.add(bar);
     }
     mine.add(new T.Mesh(new T.TorusGeometry(1.06,.12,8,24),danger));
-    scene.add(ring,mine);return {ring,mine};
+    const sign=new T.Group();
+    const bolt=new T.Mesh(mark,light);bolt.position.z=.02;
+    sign.add(new T.Mesh(medallion,badge),bolt);
+    scene.add(sign,ring,mine);return {ring,mine,sign};
   });
   const bubble=new T.Mesh(new T.SphereGeometry(2.75,24,14),new T.MeshBasicMaterial({color:0x69ffff,transparent:true,opacity:.28,depthWrite:false}));
   scene.add(bubble);
-  type Pilot={plane:ReturnType<typeof createPlane>;x:number;y:number;d:number;main:boolean};
+  type Pilot={plane:ReturnType<typeof createPlane>;x:number;y:number;d:number;main:boolean;bank:number;pitch:number};
   const pilots=new Map<string,Pilot>();
-  let d=0,last=0,owner="",cx=0,cy=0;
+  let d=0,last=0,owner="",cx=0,cy=0,roll=0,zoom=0,stampTime=0;
+  let sample:RaceView["car"]|undefined;
+  const clamp=T.MathUtils.clamp;
+  const resolution=raceResolution();
   function draw({car,rivals,looks}:RaceView,now:number,w:number,h:number,reduced:boolean){
     const dt=Math.min(100,now-last),blend=1-Math.exp(-dt/62);
     last=now;
-    if(owner!==car.id){owner=car.id;d=car.distance;cx=car.x;cy=car.altitude;}
-    d+=(car.distance-d)*blend;
-    cx+=(car.x-cx)*blend;cy+=(car.altitude-cy)*blend;
-    const scale=Math.min(devicePixelRatio,2,Math.sqrt(1800000/(w*h)));
+    if(sample!==car){sample=car;stampTime=now;}
+    // Limit extrapolation to one network frame, even on a stalled connection.
+    const lead=clamp(now-stampTime,0,105)*.001;
+    const vx="vx" in car?Number(car.vx)||0:0;
+    const vy="vy" in car?Number(car.vy)||0:0;
+    const x=clamp(car.x+vx*lead,-1,1),y=clamp(car.altitude+vy*lead,-1,1);
+    if(owner!==car.id){owner=car.id;d=car.distance;cx=x;cy=y;roll=0;}
+    d+=(car.distance+car.speed*lead-d)*blend;
+    const follow=1-Math.exp(-dt/108);
+    cx+=(x-cx)*follow;cy+=(y-cy)*follow;
+    roll+=((reduced?0:vx*.023)-roll)*follow;
+    zoom+=((car.boostMs&&!reduced?6:0)-zoom)*(1-Math.exp(-dt/220));
+    const scale=resolution(w,h,dt);
     const pw=Math.round(w*scale),ph=Math.round(h*scale);
     if(canvas.width!==pw||canvas.height!==ph)renderer.setSize(pw,ph,false);
-    camera.aspect=w/h;camera.fov=58+(car.boostMs&&!reduced?4:0);camera.updateProjectionMatrix();
+    camera.aspect=w/h;camera.fov=58+zoom;camera.updateProjectionMatrix();
     const origin=canyonX(d);
     const ahead=(s:number)=>canyonX(s)-origin;
     const heading=Math.atan(ahead(d+21)/21);
+    skyMap.repeat.x=Math.min(1,w/h*1.25);
+    skyMap.repeat.y=Math.min(1,.8*h/w);
+    skyMap.offset.y=(1-skyMap.repeat.y)*.78;
+    skyMap.offset.x=(1-skyMap.repeat.x)*(.5+heading*.55+roll*.12);
     camera.position.set(cx*4.65-13*Math.tan(heading),7.15+cy*3.8,13);
-    camera.rotation.set(-.273,-heading,0,"YXZ");
+    camera.rotation.set(-.273,-heading,-roll,"YXZ");
     camera.updateMatrixWorld();
     course.count=0;
     canyon.draw(d,reduced?0:now*.001);
-    let count=0;
-    for(let i=0;i<6;i++)for(const side of [-1,1]){
-      const row=Math.floor(d/28)+i;
-      const a=Math.sin(row*32+side);
-      for(let j=0;j<5;j++){
-        pose.rotation.z=0;
-        pose.position.set(side*(18+5*a+j*2.5),17+a*6+Math.sin(j*4),d-row*28+j*1.2);
-        pose.scale.set(3+j*.42,1.35+.75*Math.sin(j),3.6);
-        pose.updateMatrix();clouds.setMatrixAt(count++,pose.matrix);
-      }
-    }
-    clouds.instanceMatrix.needsUpdate=true;
-    gates.forEach(({ring,mine},i)=>{
-      const row=Math.floor(d/GAP)+i+1;
+
+    gates.forEach(({ring,mine,sign},i)=>{
+      const row=Math.floor(car.distance/GAP)+i+1;
       const target=flightRow(seed,row);
       const center=ahead(row*GAP);
       ring.position.set(center+target.ring*5,target.altitude*4,d-row*GAP);
+      sign.position.copy(ring.position);sign.position.y+=2.92;sign.position.z+=.29;
       mine.position.set(center+target.hazard*5,target.hazardAltitude*4,d-row*GAP);
       const x=center+target.wall*5,y=target.wallAltitude*4,z=d-row*GAP;
       panel(x,y,z,4.2,3.3,.56,navy);
@@ -116,12 +144,18 @@ export function mountFlightWorld(canvas:HTMLCanvasElement,seed:number){
       let v=pilots.get(p.id);
       if(!v||v.main!==main){
         v?.plane.dispose();
-        v={plane:createPlane(looks[p.id],main),main,x:p.x,y:p.altitude,d:p.distance};
+        v={plane:createPlane(looks[p.id],main),main,bank:0,pitch:0,x:p.x,y:p.altitude,d:p.distance};
         scene.add(v.plane.root);pilots.set(p.id,v);
       }
-      const bank=T.MathUtils.clamp((p.x-v.x)*2.3,-1,1);
-      const pitch=T.MathUtils.clamp((p.altitude-v.y)*1.6,-.5,.5);
-      v.x+=(p.x-v.x)*blend;v.y+=(p.altitude-v.y)*blend;v.d+=(p.distance-v.d)*blend;
+      const sx="vx" in p?Number(p.vx)||0:0,sy="vy" in p?Number(p.vy)||0:0;
+      const aheadD=p.distance+p.speed*lead;
+      const curve=(canyonX(v.d+10)+canyonX(v.d-10)-2*canyonX(v.d))*.25;
+      v.bank+=(clamp(sx*.34+curve,-1,1)-v.bank)*follow;
+      v.pitch+=(clamp(sy*.115,-.32,.32)-v.pitch)*follow;
+      const bank=v.bank,pitch=v.pitch;
+      v.x+=(clamp(p.x+sx*lead,-1,1)-v.x)*blend;
+      v.y+=(clamp(p.altitude+sy*lead,-1,1)-v.y)*blend;
+      v.d+=(aheadD-v.d)*blend;
       const plane=v.plane.root;
       plane.position.set((main?0:ahead(v.d))+v.x*5,v.y*4+(reduced?0:.08*Math.sin(now*.003)),main?0:d-v.d);
       const recoil=reduced?0:Math.max(0,(p.slowMs??0)-700)/350;
@@ -139,9 +173,9 @@ export function mountFlightWorld(canvas:HTMLCanvasElement,seed:number){
     return [(projected.x+1)*w/2,(1-projected.y)*h/2];
   }
   return {draw,dispose(){
-    canyon.dispose();pilots.forEach(p=>p.plane.dispose());
+    mountain.onload=null;skyMap.dispose();canyon.dispose();pilots.forEach(p=>p.plane.dispose());
     scene.traverse(obj=>{if(obj instanceof T.Mesh)obj.geometry.dispose();});
-    for(const m of [amber,light,danger,dark,bubble.material,clouds.material,clouds,course,course.material,shadow.material,shadowMap])m.dispose();
+    for(const m of [badge,amber,light,danger,dark,bubble.material,course,course.material,shadow.material,shadowMap])m.dispose();
     renderer.dispose();
   }};
 }

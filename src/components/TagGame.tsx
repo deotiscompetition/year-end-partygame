@@ -39,6 +39,7 @@ export function TagView({ frame, looks, offset, end }: Pick<GameProps, "frame" |
 
 export function TagGame({ looks, frame, playerId, send, end, offset }: GameProps) {
   const now = useNow();
+  const fly = useCallback((x:number,y:number)=>send({t:"flightStick",x,y}),[send]);
   const move = useCallback((x: number, y: number) => send({ t: "tagMove", x, y }), [send]);
   const drop = useCallback(() => send({ t: "waterDrop" }), [send]);
   const block = useCallback((active: boolean) => send({ t: "waterBlock", active }), [send]);
@@ -47,7 +48,7 @@ export function TagGame({ looks, frame, playerId, send, end, offset }: GameProps
   if ("trail" in frame) return <Trail frame={frame} looks={looks} offset={offset} playerId={playerId} end={end} send={send} />;
   if ("size" in frame || "road" in frame) return <div className="flex h-full flex-col">
     <div className="flex justify-between px-4 py-2 font-bold"><span>{"survival" in frame ? ({wall:"밀려오는 벽",lava:"바닥이 용암",zombie:"좀비 감염"})[frame.survival] : "size" in frame ? "물풍선 배틀" : frame.flight ? "스카이 윙스" : "코스타 드라이브"}</span><span className="text-gold">{secondsLeft(end, now, offset)}초</span></div>
-    <div className="min-h-0 flex-1">{"survival" in frame ? <Survival frame={frame} looks={looks} playerId={playerId} onMove={move} /> : "size" in frame ? <Water frame={frame} looks={looks} playerId={playerId} onMove={move} onDrop={drop} onBlock={block} /> : <Drive frame={frame} looks={looks} playerId={playerId} onMove={move} onAction={action=>send({t:"driveAction",action})} />}</div>
+    <div className="min-h-0 flex-1">{"survival" in frame ? <Survival frame={frame} looks={looks} playerId={playerId} onMove={move} /> : "size" in frame ? <Water frame={frame} looks={looks} playerId={playerId} onMove={move} onDrop={drop} onBlock={block} /> : <Drive frame={frame} looks={looks} playerId={playerId} onMove={frame.flight?fly:move} onAction={action=>send({t:"driveAction",action})} />}</div>
   </div>;
   return <Chase {...{frame, looks, playerId, send, end, offset}} />;
 }
