@@ -1,3 +1,5 @@
+import type {RaceWeather} from "@/game/drive";
+import {makeFinish} from "./RaceFinish";
 import {raceResolution} from "./raceResolution";
 import * as T from "three";
 import {GAP,roadRow,type DriveFrame} from "@/game/drive";
@@ -18,7 +20,7 @@ function locate(obj:T.Object3D,d:number,s:number,x:number,y=0){
   obj.rotation.set(Math.atan((slope(s+1)-slope(s-1))*.5),a,0,"YXZ");
 }
 
-function pavement(){
+function pavement(weather:RaceWeather){
   const c=document.createElement("canvas");c.width=1024;c.height=1024;
   const g=c.getContext("2d")!;
   const asphalt=g.createLinearGradient(0,0,1024,0);
@@ -30,13 +32,21 @@ function pavement(){
     for(let j=0;j<3;j++)pixels.data[i+j]+=n;
   }
   g.putImageData(pixels,0,0);
+  if(weather!=="sun"){
+    g.fillStyle=weather==="snow"?"#dcedffe0":"#0c2039a8";
+    g.fillRect(0,0,1024,1024);
+    for(let i=0;i<2600;i++){
+      g.fillStyle=i%2?"#ccedff20":"#14284b0d";
+      g.fillRect(Math.random()*1024,Math.random()*1024,weather==="snow"?7:38,Math.random()*4);
+    }
+  }
   for(const x of [179,512,845])for(const side of [-1,1]){
     const a=x+side*76;
     const line=g.createLinearGradient(a-27,0,a+27,0);
-    line.addColorStop(0,"transparent");line.addColorStop(.5,"#11172d38");line.addColorStop(1,"transparent");
+    line.addColorStop(0,"transparent");line.addColorStop(.5,weather==="snow"?"#35496d99":"#11172d38");line.addColorStop(1,"transparent");
     g.fillStyle=line;g.fillRect(a-27,0,54,1024);
   }
-  g.fillStyle="#fffcea";
+  g.fillStyle=weather==="snow"?"#324671":"#fffcea";
   for(const x of [345,679])g.fillRect(x-5,50,10,550);
   g.fillStyle="#ffc548";for(const x of [17,997])g.fillRect(x,0,10,1024);
   const map=new T.CanvasTexture(c);map.colorSpace=T.SRGBColorSpace;
@@ -44,21 +54,32 @@ function pavement(){
   return map;
 }
 
-export function mountDriveWorld(canvas:HTMLCanvasElement,seed:number){
+export function mountDriveWorld(canvas:HTMLCanvasElement,seed:number,weather:RaceWeather){
   const context=canvas.getContext("webgl2",{alpha:true,antialias:true});
   if(!context)return;
   const renderer=new T.WebGLRenderer({canvas,context,antialias:true,alpha:true});
   const scene=new T.Scene(),camera=new T.PerspectiveCamera(60,1,.1,210);
-  scene.fog=new T.FogExp2(0xc5eeff,.012);
+  const finish=makeFinish(scene,false);
+  scene.fog=new T.FogExp2(weather==="rain"?0x7292ac:weather==="snow"?0xdceafa:0xc5eeff,weather==="sun"?.012:.018);
   scene.add(new T.HemisphereLight(0xfffaff,0x94aed9,1.75));
-  const sun=new T.DirectionalLight(0xffeed5,2.25);
+  const sun=new T.DirectionalLight(weather==="sun"?0xffeed5:0xd3ecff,weather==="rain"?1.15:2.25);
   sun.position.set(7,10,-4);scene.add(sun);
   const pose=new T.Object3D(),box=new T.BoxGeometry(),color=new T.Color();
   const blocks=new T.InstancedMesh(box,new T.MeshStandardMaterial({roughness:.67}),1400);
   blocks.frustumCulled=false;scene.add(blocks);
   const road=new T.PlaneGeometry(1,1,1,100);
-  const map=pavement();
+  const map=pavement(weather);
   const surface=new T.Mesh(road,new T.MeshBasicMaterial({map,side:T.DoubleSide}));
+  if(weather==="rain"){
+    surface.material.onBeforeCompile=shader=>{
+      shader.fragmentShader=shader.fragmentShader.replace("#include <map_fragment>",`
+        #include <map_fragment>
+        float streak=sin(vMapUv.y*117.+sin(vMapUv.y*32.));
+        float wet=pow(max(0.,1.-abs(vMapUv.x-.68+streak*.023)*3.),3.);
+        diffuseColor.rgb+=vec3(.14,.19,.24)*wet*(.65+.35*streak);
+      `);
+    };
+  }
   surface.frustumCulled=false;scene.add(surface);
   const pos=road.attributes.position;
   const shadowCanvas=document.createElement("canvas");shadowCanvas.width=shadowCanvas.height=128;
@@ -133,7 +154,7 @@ export function mountDriveWorld(canvas:HTMLCanvasElement,seed:number){
   let sample:Car|undefined,received=0;
   let d=0,owner="",follow=0,boost=0,last=0;
   const projected=new T.Vector3();
-  function draw({car,looks,rivals}:RaceView,now:number,w:number,h:number,reduced:boolean){
+  function draw({car,looks,rivals}:RaceView,now:number,w:number,h:number,reduced:boolean,finishGap:number){
     const dt=Math.min(100,now-last);last=now;
     const smooth=1-Math.exp(-dt/65);
     if(owner!==car.id){d=car.distance;follow=car.x;owner=car.id;}
@@ -233,11 +254,16 @@ export function mountDriveWorld(canvas:HTMLCanvasElement,seed:number){
         v.name.style.left=(projected.x+1)*50+"%";v.name.style.top=(1-projected.y)*50+"%";
       }
     }
+    finish.root.visible=finishGap<=120;
+    if(finish.root.visible){
+      locate(finish.root,d,d+finishGap,0);
+    }
     renderer.render(scene,camera);
     projected.set(0,.42,1.35).applyMatrix4(cars.get(car.id)!.kart.root.matrixWorld).project(camera);
     return [(projected.x+1)*w/2,(1-projected.y)*h/2];
   }
   return {draw,dispose(){
+    finish.dispose();
     cars.forEach(remove);
     arrows.dispose();padMaterial.dispose();
     shield.material.dispose();texture.dispose();mystery.dispose();

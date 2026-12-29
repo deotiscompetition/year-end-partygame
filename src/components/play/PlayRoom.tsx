@@ -116,7 +116,7 @@ export function PlayRoom() {
   const canEditAvatar = stage.phase !== "countdown" && stage.phase !== "playing";
   return (
     <main className="flex h-dvh flex-col overflow-hidden">
-      <header className={`flex items-center justify-between gap-2 border-b border-line px-4 py-2 text-sm ${connected&&stage.phase==="playing"&&["drive","flight"].includes(stageGame(stage)?.id??"")?"landscape:hidden":""}`}>
+      <header className={`flex items-center justify-between gap-2 border-b border-line px-4 py-2 text-sm ${connected&&stage.phase==="playing"&&["drive","flight","blaster"].includes(stageGame(stage)?.id??"")?"landscape:hidden":""}`}>
         <span className="truncate font-bold">{personal.nickname}{stage.mode === "team" && ` · ${stage.teams.find(team => team.id === personal.teamId)?.name}`}</span>
         {canEditAvatar && !editingAvatar && (
           <button type="button" className="ml-auto shrink-0 rounded-lg border border-gold/60 px-3 py-2 font-bold text-gold"
@@ -225,12 +225,14 @@ function Phase({ stage, personal, live, offset, send, motionReady, onMotionReady
       );
     case "rules":
       if (!def) return null;
-      if (def.id === "flight" || def.id === "drive") {
+      if (def.id === "flight" || def.id === "drive" || def.id==="blaster") {
         const flight=def.id==="flight";
-        if(!flight)preload("/drive-coast.webp",{as:"image"});
+        if(def.id==="blaster")preload("/pulse-sky.webp",{as:"image"});
+        const cover=flight?"flight-sky":def.id==="drive"?"drive-coast":"blaster";
+        if(!flight)preload("/"+cover+".webp",{as:"image"});
         else for(const name of ["sky","granite","fir"])preload("/flight-"+name+".webp",{as:"image"});
         return <section className="flex h-full flex-col items-center justify-center-safe gap-5 overflow-y-auto bg-cover bg-center p-5 text-center landscape:gap-2 landscape:p-3"
-          style={{backgroundImage:`linear-gradient(#05183266,#071732e8 60%),url(/${flight?"flight-sky":"drive-coast"}.webp)`}}>
+          style={{backgroundImage:`linear-gradient(#05183266,#071732e8 60%),url(/${cover}.webp)`}}>
           <h2 className="text-3xl font-black drop-shadow-lg landscape:text-2xl">{def.name}</h2>
           <RotatePhone message={def.rules[0]} />
           <ol className="grid max-w-3xl gap-3 rounded-2xl border border-white/20 bg-slate-950/65 p-4 text-left text-sm leading-relaxed landscape:grid-cols-3">
@@ -243,17 +245,18 @@ function Phase({ stage, personal, live, offset, send, motionReady, onMotionReady
         preload("/mole-park.webp", { as: "image" });
       }
       return (
-        <section className="flex h-full flex-col items-center justify-center-safe gap-4 overflow-y-auto p-6 text-center">
+        <section className="arcade-stage flex h-full flex-col items-center justify-center-safe gap-4 overflow-y-auto p-5 text-center">
           <GameArt game={def} />
           <h2 className="text-3xl font-black">{def.name}</h2>
-          <ol className="flex flex-col gap-2 text-mist">{def.rules.map(rule => <li key={rule}>{rule}</li>)}</ol>
+          <span className="rounded-full bg-cyan-300/15 px-4 py-1 font-bold text-cyan-100">{def.durationSec}초 · {def.summary}</span>
+          <ol className="arcade-rules">{def.rules.map((rule,i) => <li key={rule}><b>{i+1}</b>{rule}</li>)}</ol>
           {(def.input === "shake" || def.input === "tilt") && <MotionPermission sensor={def.input === "tilt" ? "orientation" : "motion"} ready={motionReady} onReady={onMotionReady} />}
         </section>
       );
     case "countdown":
       return (
-        <section className="flex h-full flex-col items-center justify-center gap-5">
-          {(def?.id==="flight"||def?.id==="drive")&&<RotatePhone message={def.rules[0]}/>}
+        <section className="arcade-stage flex h-full flex-col items-center justify-center gap-5">
+          {(def?.id==="flight"||def?.id==="drive"||def?.id==="blaster")&&<RotatePhone message={def.rules[0]}/>}
           <p key={secondsLeft(stage.phaseEndsAt, now, offset)} className="pop text-9xl font-black text-gold">{secondsLeft(stage.phaseEndsAt, now, offset)}</p>
         </section>
       );

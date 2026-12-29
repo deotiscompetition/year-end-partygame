@@ -1,5 +1,6 @@
 import type { Run } from "./engine";
 
+export type RaceWeather = "sun" | "rain" | "snow";
 type Item = "shield" | "boost";
 type Car = {
   id: string; name: string; x: number; distance: number; speed: number;
@@ -7,27 +8,35 @@ type Car = {
 };
 type EdgeHit = "rail" | "cliff";
 type Player = Car & { driftReady: boolean; shieldMs: number; boostMs: number; edgeHit?: EdgeHit | null };
-type Impact = "rim" | "wall" | "mine";
+type Impact = "rim" | "wall" | "mine"; // rim은 이전 저장 상태의 감속 표시용
 type FlightStatus = { targetAltitude: number; impact: Impact | null; slowMs: number; vx: number; vy: number };
 export type DriveFrame =
-  | { road: number; flight: true; players: (Player & FlightStatus)[] }
-  | { road: number; flight?: false; players: (Player & { [K in keyof FlightStatus]?: never })[] };
+  | { road: number; weather?: RaceWeather; flight: true; players: (Player & FlightStatus)[] }
+  | { road: number; weather?: RaceWeather; flight?: false; players: (Player & { [K in keyof FlightStatus]?: never })[] };
 type Stick = { x: number; y: number; vx: number; vy: number; until: number; cliffAt?: number };
+type Slide = { from: number; initialV: number; elapsed: number };
 type Driver = Car & {
   lane: number; online: boolean; boostUntil: number; slowUntil: number;
   shieldUntil: number; driftUntil: number; climbAt: number;
   targetAltitude?: number; impact?: Impact; stick?: Stick;
-  edgeHit?: EdgeHit; edgeLock?: number;
+  edgeHit?: EdgeHit; edgeLock?: number; slide?: Slide;
 };
-export type DriveState = { time: number; road: number; drivers: Record<string, Driver>; flight?: boolean };
+export type DriveState = { time: number; road: number; drivers: Record<string, Driver>; flight?: boolean; weather?: RaceWeather };
 
 export const GAP = 44;
 const LANE_MS = 240;
 const DRIFT_MS = 1500;
 const STICK_MS = 420;
-const BRAKE_MS = 240;
 const FLIGHT_SPEED = 2.8;
-const FLIGHT_RATE = 13;
+const FLIGHT_RESPONSE = {
+  sun:  { steer: 13, brake: 24, brakeMs: 240 },
+  rain: { steer: 9, brake: 10, brakeMs: 480 },
+  snow: { steer: 6.5, brake: 5.5, brakeMs: 800 },
+};
+const ROAD_SLIP = {
+  rain: { travelMs: 280, reverseMs: 40, overshoot: 0.08, settleMs: 160 },
+  snow: { travelMs: 315, reverseMs: 140, overshoot: 0.18, settleMs: 240 },
+};
 const CLIFF_MS = 250;
 const AUTO_BOOST_MS = 1250;
 const clamp = (x: number) => Math.max(-1, Math.min(1, x));
@@ -127,6 +136,26 @@ function nextLane(position: number, direction: number) {
   return clamp(direction > 0 ? Math.floor(position) + 1 : Math.ceil(position) - 1);
 }
 
+// 처음 속도를 보존하는 3차 곡선으로 목표를 살짝 넘긴 뒤 차선 중심에 복귀한다.
+// 온라인일 때만 누적한 경과 시간으로 평가해 서버 틱과 접속 중단 시간에 영향을 받지 않는다.
+function slideAt(slide: Slide, lane: number, grip: typeof ROAD_SLIP.rain) {
+  const { from, initialV, elapsed } = slide;
+  const delta = lane - from;
+  const travel = grip.travelMs * Math.max(1, Math.abs(delta)) + (initialV * delta < 0 ? grip.reverseMs : 0);
+  const extra = grip.overshoot * clamp(delta);
+  const returning = elapsed >= travel;
+  const duration = returning ? grip.settleMs : travel;
+  const t = Math.min(1, (returning ? elapsed - travel : elapsed) / duration);
+  const start = returning ? lane + extra : from;
+  const span = returning ? -extra : delta + extra;
+  const v = returning ? 0 : initialV;
+  const seconds = duration / 1000;
+  const x = clamp(start + span * t * t * (3 - 2 * t) + v * seconds * t * (1 - t) ** 2);
+  const vx = 6 * span * t * (1 - t) / seconds + v * (1 - t) * (1 - 3 * t);
+  const done = (returning && t === 1) || (lane !== 0 && x === lane);
+  return { x: done ? lane : x, vx: done || Math.abs(x) === 1 ? 0 : vx, done };
+}
+
 export function turn(state: DriveState, id: string, x: number) {
   const car = state.drivers[id];
   if (!car?.online || !Number.isFinite(x) || !x) return;
@@ -144,6 +173,10 @@ export function turn(state: DriveState, id: string, x: number) {
   else if (!state.flight && car.driftUntil > state.time && car.x === car.lane) {
     car.drift = direction;
     car.driftUntil = 0;
+  }
+  if (!state.flight && state.weather && state.weather !== "sun") {
+    const initialV = car.slide ? slideAt(car.slide, car.lane, ROAD_SLIP[state.weather]).vx : 0;
+    car.slide = { from: car.x, initialV, elapsed: 0 };
   }
   car.lane = next;
 }
@@ -202,14 +235,15 @@ function crossFlight(car: Driver, gate: ReturnType<typeof flightRow>, now: numbe
   // 화면과 같은 가로 5, 세로 4 간격으로 환산한다. 범위가 겹쳐도 행당 한 번만 판정한다.
   const radius = Math.hypot((car.x - gate.ring) * 5, (car.altitude - gate.altitude) * 4);
   const epsilon = 1e-8;
-  if (radius <= 1.8 + epsilon) {
+  if (radius <= 3.1 + epsilon) {
     car.rings++;
     car.charge = Math.min(100, car.charge + 50);
-    car.item ??= car.rings % 2 ? "shield" : "boost";
-    boost(car, now, AUTO_BOOST_MS);
+    if (radius <= 1.8 + epsilon) {
+      car.item ??= car.rings % 2 ? "shield" : "boost";
+      boost(car, now, AUTO_BOOST_MS);
+    }
     return;
   }
-  if (radius <= 3.1 + epsilon) return collide(car, now, "rim");
 
   // 사각 벽에서 조종석 중심까지의 최단 거리. 모서리에서도 반경 0.35만큼만 여유를 둔다.
   const dx = Math.max(0, Math.abs(car.x - gate.wall) * 5 - 2.1);
@@ -262,20 +296,21 @@ function flightAxis(pos: number, v: number, target: number, rate: number, dt: nu
   return { position, velocity: position * Math.sign(velocity) >= 1 ? 0 : velocity };
 }
 
-function fly(car: Driver, stick: Stick, held: boolean, dt: number, now: number) {
-  const rate = held ? FLIGHT_RATE : 24;
+function fly(car: Driver, stick: Stick, held: boolean, dt: number, rate: number) {
   const horizontal = flightAxis(car.x, stick.vx, held ? stick.x : 0, rate, dt);
   const vertical = flightAxis(car.altitude, stick.vy, held ? stick.y : 0, rate, dt);
   car.x = car.lane = horizontal.position;
   car.altitude = car.targetAltitude = vertical.position;
   stick.vx = horizontal.velocity;
   stick.vy = vertical.velocity;
-  if (now >= stick.until + BRAKE_MS) delete car.stick;
 }
 
 // 가속 종료, 효과·입력 만료, 행 통과 시점에서 구간을 나눠 서버 틱 길이와 무관하게 계산한다.
 function move(state: DriveState, car: Driver, until: number) {
   let now = state.time;
+  const weather = state.weather ?? "sun";
+  const response = FLIGHT_RESPONSE[weather];
+  const grip = !state.flight && weather !== "sun" ? ROAD_SLIP[weather] : undefined;
   while (now < until) {
     const slow = car.slowUntil > now, turbo = car.boostUntil > now;
     const speed = slow ? 10 : turbo ? 36 : Math.min(25, car.speed);
@@ -284,11 +319,11 @@ function move(state: DriveState, car: Driver, until: number) {
     const limit = slow ? car.slowUntil : turbo ? car.boostUntil : accelerating ? cruiseAt : until;
     const stick = state.flight ? car.stick : undefined;
     const held = !!stick && now < stick.until;
-    const changeAt = stick ? stick.until + (held ? 0 : BRAKE_MS) : until;
+    const changeAt = stick ? stick.until + (held ? 0 : response.brakeMs) : until;
     let end = Math.min(until, limit, Math.max(now, changeAt));
     if (held && stick.x && car.edgeLock === undefined) {
       if (stick.cliffAt === undefined) {
-        const touch = edgeTime(car.x, stick.vx, stick.x, FLIGHT_RATE, (end - now) / 1000, Math.sign(stick.x));
+        const touch = edgeTime(car.x, stick.vx, stick.x, response.steer, (end - now) / 1000, Math.sign(stick.x));
         if (touch !== undefined) stick.cliffAt = now + touch * 1000 + CLIFF_MS;
       }
       if (stick.cliffAt !== undefined) end = Math.min(end, stick.cliffAt);
@@ -302,10 +337,17 @@ function move(state: DriveState, car: Driver, until: number) {
     if (crossing) {
       dt = Math.min(dt, 2 * gap / (speed + Math.sqrt(speed * speed + 2 * acceleration * gap)));
     }
+    const previous = now;
     now = crossing ? Math.min(end, now + dt * 1000) : end;
     car.speed = (accelerating || turbo) && now >= limit ? 25 : speed + acceleration * dt;
     if (stick) {
-      fly(car, stick, held, dt, now);
+      fly(car, stick, held, dt, held ? response.steer : response.brake);
+      if (!held && now >= changeAt) delete car.stick;
+    } else if (grip && car.slide) {
+      car.slide.elapsed += now - previous;
+      const motion = slideAt(car.slide, car.lane, grip);
+      car.x = motion.x;
+      if (motion.done) delete car.slide;
     } else {
       const side = dt * 1000 / LANE_MS;
       car.x = Math.abs(car.lane - car.x) <= side + 1e-6 ? car.lane : car.x + Math.sign(car.lane - car.x) * side;
@@ -320,7 +362,8 @@ function move(state: DriveState, car: Driver, until: number) {
       delete stick.cliffAt;
       if (car.x === Math.sign(stick.x)) hitEdge(car, now, "cliff");
     }
-    if (car.drift && car.x === car.lane) {
+    // 미끄러질 때도 목표 차선 중심을 처음 통과한 순간 한 번만 충전한다.
+    if (car.drift && (car.x - car.lane) * car.drift >= 0) {
       car.charge = Math.min(100, car.charge + 50);
       car.drift = 0;
     }
@@ -352,7 +395,8 @@ export function driveFrame(state: DriveState): DriveFrame {
     restore(car);
     const { id, name, x, distance, speed, altitude, drift, charge, item, rings } = car;
     return {
-      id, name, x, distance: Math.floor(distance * 10) / 10, speed: Math.round(speed),
+      // 가속을 여러 틱으로 나눠 더해도 반올림 경계에서 표시 속도가 같도록 한다.
+      id, name, x, distance: Math.floor(distance * 10) / 10, speed: Math.round(speed + 1e-10),
       altitude, drift, charge, item, rings, driftReady: car.driftUntil > state.time,
       shieldMs: Math.max(0, Math.ceil(car.shieldUntil - state.time)),
       boostMs: Math.max(0, Math.ceil(car.boostUntil - state.time)),
@@ -360,7 +404,8 @@ export function driveFrame(state: DriveState): DriveFrame {
     };
   }
   const rank = (a: Player, b: Player) => b.distance - a.distance;
-  if (!state.flight) return { road: state.road, players: online.map(player).sort(rank) };
+  const course = { road: state.road, ...(state.weather ? { weather: state.weather } : {}) };
+  if (!state.flight) return { ...course, players: online.map(player).sort(rank) };
   const players = online.map(car => {
     const base = player(car);
     const slowMs = Math.max(0, Math.ceil(car.slowUntil - state.time - 1e-7));
@@ -372,5 +417,5 @@ export function driveFrame(state: DriveState): DriveFrame {
       impact: slowMs && !base.edgeHit ? car.impact ?? "mine" : null, slowMs,
     };
   });
-  return { road: state.road, flight: true, players: players.sort(rank) };
+  return { ...course, flight: true, players: players.sort(rank) };
 }

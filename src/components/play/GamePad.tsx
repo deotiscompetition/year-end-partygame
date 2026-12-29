@@ -70,8 +70,8 @@ export function GamePad({ avatar, avatarBase, def, seed, startedAt, initialRun, 
   const done = run.finishedAt !== null || run.out;
 
   return (
-    <section className="game-surface flex h-full flex-col">
-      <div className="flex items-center justify-between px-4 py-2">
+    <section data-category={def.category} className="game-surface arcade-stage flex h-full flex-col">
+      <div className="flex items-center justify-between border-b border-white/10 bg-slate-950/50 px-4 py-2">
         <span className="font-bold">{def.name}</span>
         {liveRank && (
           <span className="pop font-black text-gold" key={liveRank.rank}>

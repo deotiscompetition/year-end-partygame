@@ -8,10 +8,11 @@ import { shakeRelay } from "../src/game/relay";
 import { trailAction } from "../src/game/trail";
 import { driveAction, steerFlight } from "../src/game/drive";
 import { blockWater, dropWater } from "../src/game/water";
+import { aimBlaster } from "../src/game/blaster";
 import { arenas, isArena } from "../src/game/engine";
 import { applyInput, liveValue, newRun, rankPlayers, rankTeams, REFLEX_MAX_DELAY_MS, REFLEX_NO_RESPONSE_MS, valueLabel, type GameDef, type PlayerRank, type Run, type TeamRank } from "../src/game/engine";
 import {
-  clientMessage, COUNTDOWN_MS, DEFAULT_BILLBOARD_LINES, DEFAULT_BILLBOARD_TICKER, displayName, MAX_ENTRY_ATTEMPTS, MAX_PLAYERS, rankByScore, TEAM_COLORS, withDuration,
+  clientMessage, COUNTDOWN_MS, DEFAULT_BILLBOARD_LINES, DEFAULT_BILLBOARD_TICKER, displayName, MAX_ENTRY_ATTEMPTS, MAX_PLAYERS, MAX_SOLO_PLAYERS, rankByScore, TEAM_COLORS, withDuration,
   type ClientMessage, type ErrorCode, type GameMode, type Leader, type ScreenTab, type Personal, type Phase, type PlayedGame, type PlazaPlayer, type RoundRecord, type ServerMessage, type StageView, type TeamInfo, type TopPlayer,
 } from "../src/game/protocol";
 import type { Registry } from "./registry";
@@ -242,6 +243,12 @@ export class Room extends DurableObject<Env> {
           if (now < room.phaseEndsAt && message.at < room.phaseEndsAt) shakeRelay(room.tag.relay, attachment.playerId, message.at, now);
         }
         return;
+      case "blasterAim":
+        if(attachment.role==="player" && attachment.playerId && room.mode==="solo" && room.phase==="playing"
+          && room.tag && "blaster" in room.tag && room.phaseEndsAt!==null && Date.now()<room.phaseEndsAt){
+          aimBlaster(room.tag.blaster,attachment.playerId,message.angle,message.fire);
+        }
+        return;
       case "tagItem":
       case "tagDash":
       case "waterDrop":
@@ -357,7 +364,8 @@ export class Room extends DurableObject<Env> {
     if (!this.checkEntry(socket, message.entryCode)) return;
     if (room.mode === "team" && !room.teams.some(team => team.id === message.teamId)) return this.fail(socket, "BAD_TEAM", "조를 다시 선택해 주세요.");
     if (room.players.some(player => player.nickname === message.nickname)) return this.fail(socket, "NICKNAME_TAKEN", "이미 쓰고 있는 닉네임이에요.");
-    if (room.players.length >= MAX_PLAYERS) return this.fail(socket, "ROOM_FULL", `최대 ${MAX_PLAYERS}명까지 입장할 수 있어요.`);
+    const limit = room.mode === "solo" ? MAX_SOLO_PLAYERS : MAX_PLAYERS;
+    if (room.players.length >= limit) return this.fail(socket, "ROOM_FULL", `최대 ${limit}명까지 입장할 수 있어요.`);
     const player: PlayerState = {
       id: randomToken().slice(0, 12), teamId: room.mode === "team" ? message.teamId : "", name: message.name, nickname: message.nickname, token: randomToken(), score: 0, avatarBase: DEFAULT_AVATAR_BASE,
     };

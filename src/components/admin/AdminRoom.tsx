@@ -262,6 +262,8 @@ function SetupForm({ stage, entryCode, send }: { stage: StageView; entryCode: st
 function Controls({ stage, offset, send }: { stage: StageView; offset: number; send: Send }) {
   const now = useNow();
   const def = gameById(stage.gameId);
+  const counts=new Map<string,number>();
+  for(const entry of stage.played)counts.set(entry.gameId,(counts.get(entry.gameId)??0)+1);
   const available = games.filter(game => (stage.mode === "solo" || !isArena(game.kind)) && stage.gameIds.includes(game.id));
   return (
     <section className={panel}>
@@ -277,13 +279,13 @@ function Controls({ stage, offset, send }: { stage: StageView; offset: number; s
             <h2 className="font-bold">게임 선택 ({stage.played.length}라운드 완료 · 같은 게임을 다시 해도 돼요)</h2>
             <button className={quiet} disabled={stage.played.length === 0} onClick={() => send({ t: "finish" })}>최종 발표</button>
           </div>
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
             {available.map(game => {
-              const count = stage.played.filter(entry => entry.gameId === game.id).length;
+              const count = counts.get(game.id)??0;
               return (
-                <button key={game.id} onClick={() => send({ t: "pick", gameId: game.id })} className="flex items-center gap-2 rounded-lg border border-line p-2 text-left text-sm hover:border-gold">
+                <button key={game.id} onClick={() => send({ t: "pick", gameId: game.id })} data-category={game.category} className="arcade-choice flex items-center gap-2 text-left text-sm">
                   <GameArt game={game} compact />
-                  <span className="min-w-0"><span className="block font-bold">{game.name}</span><span className="text-xs text-mist">{categoryLabel(game.category)}{count > 0 && ` · ${count}회 진행`}</span></span>
+                  <span className="min-w-0"><span className="block font-bold">{game.name}</span><span className="text-xs text-mist">{stage.durations[game.id]??game.durationSec}초 · {categoryLabel(game.category)}{count > 0 && ` · ${count}회 진행`}</span></span>
                 </button>
               );
             })}

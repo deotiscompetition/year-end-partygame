@@ -22,6 +22,7 @@ const TagCourt = dynamic(() => import("./TagArena").then(module => module.TagAre
 
 const Survival = dynamic(() => import("./SurvivalArena").then(m => m.SurvivalArena), { ssr: false });
 const Water = dynamic(() => import("./WaterArena").then(m => m.WaterArena), { ssr: false });
+const Blaster=dynamic(()=>import("./BlasterArena").then(m=>m.BlasterArena),{ssr:false});
 const Drive = dynamic(() => import("./DriveArena").then(m => m.DriveArena), { ssr: false });
 
 const Relay = dynamic(() => import("./RelayArena").then(m => m.RelayArena), { ssr: false });
@@ -29,26 +30,32 @@ const Trail = dynamic(() => import("./TrailArena").then(m => m.TrailArena), { ss
 
 export function TagView({ frame, looks, offset, end }: Pick<GameProps, "frame" | "looks" | "offset" | "end">) {
   if (!frame) return null;
+  if ("blaster" in frame) return <Blaster frame={frame} looks={looks}/>;
   if ("relay" in frame) return <Relay frame={frame} looks={looks} offset={offset} end={end} />;
   if ("trail" in frame) return <Trail frame={frame} looks={looks} offset={offset} end={end} />;
   if ("survival" in frame) return <Survival frame={frame} looks={looks} />;
   if ("size" in frame) return <Water frame={frame} looks={looks} />;
-  if ("road" in frame) return <Drive frame={frame} looks={looks} />;
+  if ("road" in frame) return <Drive frame={frame} looks={looks} end={end} offset={offset} />;
   return <TagCourt frame={frame} looks={looks} />;
 }
 
 export function TagGame({ looks, frame, playerId, send, end, offset }: GameProps) {
   const now = useNow();
+  const aim=useCallback((angle:number,fire:boolean)=>send({t:"blasterAim",angle,fire}),[send]);
   const fly = useCallback((x:number,y:number)=>send({t:"flightStick",x,y}),[send]);
   const move = useCallback((x: number, y: number) => send({ t: "tagMove", x, y }), [send]);
   const drop = useCallback(() => send({ t: "waterDrop" }), [send]);
   const block = useCallback((active: boolean) => send({ t: "waterBlock", active }), [send]);
   if (!frame) return <p className="p-5 text-center">경기장 연결 중…</p>;
+  if ("blaster" in frame) return <div className="relative h-full">
+    <Blaster frame={frame} looks={looks} playerId={playerId} onMove={move} onAim={aim}/>
+    <span className="pointer-events-none absolute top-2 left-1/2 z-20 -translate-x-1/2 rounded-full bg-slate-950/80 px-3 py-1 text-sm font-bold text-white">{secondsLeft(end,now,offset)}초</span>
+  </div>;
   if ("relay" in frame) return <Relay frame={frame} looks={looks} offset={offset} playerId={playerId} end={end} send={send} />;
   if ("trail" in frame) return <Trail frame={frame} looks={looks} offset={offset} playerId={playerId} end={end} send={send} />;
   if ("size" in frame || "road" in frame) return <div className="flex h-full flex-col">
     <div className="flex justify-between px-4 py-2 font-bold"><span>{"survival" in frame ? ({wall:"밀려오는 벽",lava:"바닥이 용암",zombie:"좀비 감염"})[frame.survival] : "size" in frame ? "물풍선 배틀" : frame.flight ? "스카이 윙스" : "코스타 드라이브"}</span><span className="text-gold">{secondsLeft(end, now, offset)}초</span></div>
-    <div className="min-h-0 flex-1">{"survival" in frame ? <Survival frame={frame} looks={looks} playerId={playerId} onMove={move} /> : "size" in frame ? <Water frame={frame} looks={looks} playerId={playerId} onMove={move} onDrop={drop} onBlock={block} /> : <Drive frame={frame} looks={looks} playerId={playerId} onMove={frame.flight?fly:move} onAction={action=>send({t:"driveAction",action})} />}</div>
+    <div className="min-h-0 flex-1">{"survival" in frame ? <Survival frame={frame} looks={looks} playerId={playerId} onMove={move} /> : "size" in frame ? <Water frame={frame} looks={looks} playerId={playerId} onMove={move} onDrop={drop} onBlock={block} /> : <Drive frame={frame} looks={looks} end={end} offset={offset} playerId={playerId} onMove={frame.flight?fly:move} onAction={action=>send({t:"driveAction",action})} />}</div>
   </div>;
   return <Chase {...{frame, looks, playerId, send, end, offset}} />;
 }

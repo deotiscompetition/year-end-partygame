@@ -547,6 +547,10 @@ export function PlayerStage({ def, run, input, done, avatar, avatarBase }: Props
     const b = front.current?.getContext("2d");
     if (!host || !character || !a || !b) return;
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
+    // Reuse the static set while animating props, feedback and the player at full rate.
+    const backdrop=document.createElement("canvas");
+    const base=backdrop.getContext("2d");
+    let painted="";
     let current: Scene | undefined;
     let miss = false;
     let width = 0;
@@ -557,13 +561,21 @@ export function PlayerStage({ def, run, input, done, avatar, avatarBase }: Props
       if (!current || !width) return;
       const t = duration ? Math.min(1, Math.max(0, (now - start) / duration)) : 1;
       b!.clearRect(-width / 2, 0, width, 100);
-      scenery(a!, current.def.id, width);
+      if(base){
+        if(painted!==current.def.id){
+          base.setTransform(a!.getTransform());
+          scenery(base,current.def.id,width);
+          painted=current.def.id;
+        }
+        a!.drawImage(backdrop,-width/2,0,width,100);
+      }else scenery(a!, current.def.id, width);
       draw(a!, b!, character!, current, width, t, miss);
       if (t < 1) animation = requestAnimationFrame(paint);
     }
     function resize() {
       const { clientWidth: w, clientHeight: h } = host!;
       if (!w || !h) return;
+      if(width===100*w/h&&a!.canvas.height===Math.round(h*Math.min(2,window.devicePixelRatio||1)))return;
       width = 100 * w / h;
       const dpr = Math.min(2, window.devicePixelRatio || 1);
       for (const ctx of [a!, b!]) {
@@ -571,6 +583,7 @@ export function PlayerStage({ def, run, input, done, avatar, avatarBase }: Props
         ctx.canvas.height = Math.round(h * dpr);
         ctx.setTransform(ctx.canvas.width / width, 0, 0, ctx.canvas.height / 100, ctx.canvas.width / 2, 0);
       }
+      backdrop.width=a!.canvas.width;backdrop.height=a!.canvas.height;painted="";
       cancelAnimationFrame(animation);
       paint(performance.now());
     }

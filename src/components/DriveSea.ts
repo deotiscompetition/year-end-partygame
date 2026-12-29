@@ -1,3 +1,4 @@
+import type {RaceWeather} from "@/game/drive";
 // 배경만 별도 패스에서 그린다. 도로·차량·판정 좌표는 흔들리지 않는다.
 const vertex = `#version 300 es
 out vec2 uv;
@@ -71,7 +72,7 @@ void main(){
   color=vec4(base,1.);
 }`;
 
-export function mountSea(canvas:HTMLCanvasElement){
+export function mountSea(canvas:HTMLCanvasElement,weather:RaceWeather){
   const gl=canvas.getContext("webgl2",{alpha:true,antialias:false,depth:false,powerPreference:"low-power"});
   if(!gl)return;
   const program=gl.createProgram();
@@ -79,7 +80,7 @@ export function mountSea(canvas:HTMLCanvasElement){
   for(const [kind,source] of [[gl.VERTEX_SHADER,vertex],[gl.FRAGMENT_SHADER,fragment]] as const){
     const shader=gl.createShader(kind);
     if(!shader){gl.deleteProgram(program);return;}
-    gl.shaderSource(shader,source);
+    gl.shaderSource(shader,weather==="sun"?source:source.replace("(.11+.21*shafts)","0."));
     gl.compileShader(shader);
     gl.attachShader(program,shader);
     gl.deleteShader(shader);
@@ -106,7 +107,7 @@ export function mountSea(canvas:HTMLCanvasElement){
     draw(now:number,d:number,w:number,h:number){
       if(wide!==(w>h)){
         wide=w>h;
-        image.src=wide?"/drive-coast.webp":"/drive-lagoon.webp";
+        image.src=weather!=="sun"?"/drive-"+weather+".webp":wide?"/drive-coast.webp":"/drive-lagoon.webp";
       }
       if(!ready||now-last<16||gl.isContextLost())return;
       last=now;
@@ -116,7 +117,7 @@ export function mountSea(canvas:HTMLCanvasElement){
         canvas.width=width;canvas.height=height;
         gl.viewport(0,0,width,height);
       }
-      const crop=wide?Math.min(.94,w/h/2.345):1;
+      const crop=wide||weather!=="sun"?Math.min(.94,w/h/2.345):1;
       const heading=.322*Math.cos(d*.023)+.184*Math.cos(d*.046);
       gl.uniform2f(framing,crop,Math.min(.12,(1-crop)*.88)*heading);
       gl.uniform1f(time,now*.001);

@@ -56,6 +56,7 @@ export function GameArt({ game, compact = false, screen = false }: { game: GameD
     return <GameIcon name={game.icon} className={compact ? "size-6 shrink-0 text-gold" : screen ? "size-48 text-gold" : "size-20 text-gold"} />;
   }
   const size = compact ? "w-14 shrink-0 rounded-lg" : screen ? "w-[36%] rounded-3xl" : "w-[min(65vw,33dvh)] rounded-2xl";
+  if(game.kind==="blaster")return <span aria-hidden className={size} style={{aspectRatio:"2",background:"url(/blaster.webp) center/cover"}}/>;
   if(game.kind==="flight")return <span aria-hidden className={size} style={{aspectRatio:"2",background:"url(/flight.svg) center/cover"}}/>;
   if (game.kind === "wall" || game.kind === "lava" || game.kind === "zombie") {
     const theme = {
