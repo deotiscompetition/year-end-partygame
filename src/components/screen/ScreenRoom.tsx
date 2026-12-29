@@ -179,13 +179,13 @@ function Select({ stage, url }: { stage: StageView; url: string }) {
         <h2 className="neon-text flex-1 text-4xl font-black">어떤 게임을 할까요?</h2>
         <span className="text-lg text-mist">{stage.played.length}라운드 완료</span>
       </div>
-      <ul className="grid min-h-0 flex-1 auto-rows-fr grid-cols-4 gap-3">
+      <ul className="arcade-grid grid min-h-0 flex-1 auto-rows-fr gap-2">
         {available.map(game => {
           const rounds = stage.played.filter(entry => entry.gameId === game.id);
           const last = rounds.at(-1);
           const winner = stage.teams.find(team => team.id === last?.winners[0])?.name ?? last?.mvps[0]?.display;
           return (
-            <li key={game.id} className="flex min-h-0 flex-col justify-center overflow-hidden rounded-xl border border-line bg-panel/85 px-4 py-1.5">
+            <li key={game.id} data-category={game.category} className="arcade-choice flex min-h-0 flex-col justify-center overflow-hidden">
               <div className="flex items-center gap-2">
                 <GameArt game={game} compact />
                 <div className="min-w-0">
@@ -255,13 +255,13 @@ function RoundLog({ stage }: { stage: StageView }) {
 
 function Rules({ def }: { def: GameDef }) {
   return (
-    <div className="flex h-full items-center justify-center gap-16">
+    <div className="arcade-stage flex h-full items-center justify-center gap-[4vw] rounded-3xl p-[4vw]">
       <GameArt game={def} screen />
       <div>
         <p className="text-xl text-mist">{categoryLabel(def.category)} · {def.durationSec}초</p>
-        <h2 className="my-2 text-7xl font-black">{def.name}</h2>
+        <h2 className="my-2 text-[clamp(2rem,4.6vw,5rem)] font-black">{def.name}</h2>
         <p className="mb-6 text-2xl text-mist">{def.summary}</p>
-        <ol className="flex flex-col gap-3 text-2xl">
+        <ol className="arcade-rules text-[clamp(1rem,1.6vw,2rem)]">
           {def.rules.map((rule, i) => (
             <li key={rule} className="flex items-center gap-3">
               <span className="flex size-9 items-center justify-center rounded-lg bg-gold font-bold text-night">{i + 1}</span>

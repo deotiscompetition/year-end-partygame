@@ -276,11 +276,11 @@ test("기존 링·기뢰 위치 유지, 3×3 중 여섯 빈칸은 안전", () =>
   }
 });
 
-test("가로 5·세로 4 환산 후 반지름 1.8까지 통과, 3.1까지 테두리 충돌", () => {
+test("가로 5·세로 4 환산 후 반지름 1.8까지 중앙 보상, 3.1까지 링 스침 성공", () => {
   const gate = flightRow(42, 1);
-  for (const [dx,dy,rings,impact] of [
-    [1.8,0,1,null], [1.08,1.44,1,null], [1.801,0,0,"rim"], [1.4,1.4,0,"rim"],
-    [3.1,0,0,"rim"], [0,3.1,0,"rim"], [3.101,0,0,null], [0,3.101,0,null],
+  for (const [dx,dy,rings,center] of [
+    [1.8,0,1,true], [1.08,1.44,1,true], [1.801,0,1,false], [1.4,1.4,1,false],
+    [3.1,0,1,false], [0,3.1,1,false], [3.101,0,0,false], [0,3.101,0,false],
   ]) {
     const s = race(true);
     approach(s, 1, gate.ring - dx / 5, gate.altitude + dy / 4);
@@ -289,8 +289,30 @@ test("가로 5·세로 4 환산 후 반지름 1.8까지 통과, 3.1까지 테두
     const p = player(s);
     assert.equal(p.rings, rings);
     assert.equal(p.charge, rings * 50);
-    assert.equal(p.impact, impact);
-    assert.equal(p.slowMs, impact ? 1050 : 0);
+    assert.equal(p.impact, null);
+    assert.equal(p.slowMs, 0);
+    assert.equal(p.item, center ? "shield" : null);
+    assert.equal(p.boostMs, center ? 1250 : 0);
+    assert.equal(p.speed, center ? 36 : 25);
+  }
+});
+
+test("연속 스침은 링마다 한 번씩 게이지 100까지 충전하고 기존 아이템과 터보 시간을 보존", () => {
+  const s = race(true);
+  Object.assign(s.drivers.p0, {charge:100, item:"shield"});
+  act(s, "boost");
+  tick(s, 900);
+  for (let row = 1; row <= 3; row++) {
+    const {ring, altitude} = flightRow(s.road, row);
+    approach(s, row, ring, altitude + (altitude > 0 ? -0.6 : 0.6));
+    tick(s, 100);
+    tick(s, 0);
+    const p = player(s);
+    assert.equal(p.rings, row);
+    assert.equal(p.charge, Math.min(100, 50 * row));
+    assert.equal(p.item, "shield");
+    assert.equal(p.boostMs, 1100 - 100 * row);
+    assert.equal(p.impact, null);
   }
 });
 
@@ -307,7 +329,7 @@ test("벽 면·모서리와 조종석 반경 0.35 접촉 경계", () => {
   }
 });
 
-test("상승·하강 중 통과 시각의 테두리 충돌, 1050ms 후 회복과 틱 독립성", () => {
+test("상승·하강 중 통과 시각의 링 스침은 틱 간격과 무관하게 성공", () => {
   for (const action of ["up","down"]) {
     for (const interval of [10, 80, 600]) {
       const s = race(true);
@@ -317,22 +339,33 @@ test("상승·하강 중 통과 시각의 테두리 충돌, 1050ms 후 회복과
       act(s, action);
       for (let ms = 0; ms < 600; ms += interval) tick(s, Math.min(interval, 600 - ms));
       assert.equal(player(s).altitude, action === "up" ? 0 : -1);
-      assert.equal(player(s).impact, "rim");
-      assert.equal(player(s).rings, 0);
-      assert.equal(player(s).slowMs, 570);
-      assert.equal(player(s).speed, 10);
-      tick(s, 569);
-      assert.equal(player(s).slowMs, 1);
-      tick(s, 1);
+      assert.equal(player(s).rings, 1);
+      assert.equal(player(s).charge, 50);
+      assert.equal(player(s).boostMs, 0);
+      assert.equal(player(s).item, null);
       assert.equal(player(s).slowMs, 0);
       assert.equal(player(s).impact, null);
-      tick(s, 1500);
       assert.equal(player(s).speed, 25);
     }
   }
 });
 
-test("테두리와 벽이 겹치는 구간도 방패 한 번만 사용, 다음 벽에서 감속", () => {
+test("이전 저장 상태의 rim 감속은 남은 시간 동안만 표시", () => {
+  const s = race(true);
+  Object.assign(s.drivers.p0, {impact:"rim", slowUntil:start + 570, speed:10});
+  const restored = JSON.parse(JSON.stringify(s));
+  syncDrive(restored, players.slice(0, 1));
+  tick(restored, 569);
+  assert.equal(player(restored).impact, "rim");
+  assert.equal(player(restored).slowMs, 1);
+  tick(restored, 1);
+  assert.equal(player(restored).impact, null);
+  assert.equal(player(restored).slowMs, 0);
+  tick(restored, 1500);
+  assert.equal(player(restored).speed, 25);
+});
+
+test("링 스침과 벽이 겹치면 방패를 보존하고 이후 벽에서 한 번만 방어", () => {
   // 시드 42의 6행은 링 바로 아래에 벽이 있다.
   const s = race(true);
   const gate = flightRow(s.road, 6);
@@ -343,11 +376,19 @@ test("테두리와 벽이 겹치는 구간도 방패 한 번만 사용, 다음 �
   act(s, "use");
   tick(s, 100);
   tick(s, 1);
-  assert.equal(player(s).shieldMs, 0);
+  assert.equal(player(s).shieldMs, 3899);
+  assert.equal(player(s).rings, 1);
+  assert.equal(player(s).charge, 50);
+  assert.equal(player(s).item, null);
   assert.equal(player(s).impact, null);
   assert.equal(player(s).speed, 25);
   const next = flightRow(s.road, 7);
   approach(s, 7, next.wall, next.wallAltitude);
+  tick(s, 100);
+  assert.equal(player(s).shieldMs, 0);
+  assert.equal(player(s).impact, null);
+  const last = flightRow(s.road, 8);
+  approach(s, 8, last.wall, last.wallAltitude);
   tick(s, 100);
   assert.equal(player(s).impact, "wall");
   assert.equal(player(s).slowMs, 1050);
@@ -396,6 +437,163 @@ test("비행 중 부스트 재입력으로 연장·차감 불가, 접속이 끊�
 
 const steer = (s, x, y) => steerFlight(s, "p0", x, y);
 const close = (a, b) => assert.ok(Math.abs(a - b) < 1e-8, `${a} != ${b}`);
+
+const weathers = ["sun", "rain", "snow"];
+const weatherRace = (weather, flight = false) => ({ ...race(flight), weather });
+
+test("날씨는 자동차·비행기 프레임과 압축 전송에 보존하고 생략 시 맑음과 동일하게 이동", () => {
+  for (const flight of [false, true]) {
+    for (const weather of weathers) {
+      const s = race(flight, 30);
+      s.weather = weather;
+      const frame = driveFrame(s);
+      assert.equal(frame.weather, weather);
+      assert.deepEqual(decodeArena(JSON.parse(encodeArena(frame, start))).frame, frame);
+    }
+    const legacy = race(flight), sunny = weatherRace("sun", flight);
+    for (const s of [legacy, sunny]) {
+      if (flight) steer(s, -0.5, 0.4);
+      else turn(s, "p0", 1);
+      tick(s, 120);
+      if (flight) steer(s, 0, 0);
+      else turn(s, "p0", -1);
+      tick(s, 80);
+    }
+    assert.ok(!("weather" in driveFrame(legacy)));
+    assert.deepEqual(player(legacy), player(sunny));
+  }
+});
+
+test("자동차 반대 조작 후 미끄러진 거리와 중앙 차선 오버슈트는 맑음 < 비 < 눈", () => {
+  const inertia = [], overshoot = [];
+  for (const weather of weathers) {
+    const s = weatherRace(weather);
+    act(s, "drift");
+    turn(s, "p0", 1);
+    tick(s, 120);
+    const before = player(s).x;
+    turn(s, "p0", -1);
+    tick(s, 100);
+    inertia.push(player(s).x - before);
+    tick(s, 650);
+    assert.equal(player(s).charge, 0);
+    assert.equal(player(s).x, 0);
+    act(s, "drift");
+    turn(s, "p0", -1);
+    tick(s, 300);
+    assert.equal(player(s).x, -1);
+    assert.equal(player(s).charge, 50);
+    assert.ok(!player(s).edgeHit);
+    act(s, "drift");
+    turn(s, "p0", 1);
+    tick(s, 300);
+    overshoot.push(player(s).x);
+    assert.equal(player(s).charge, 100);
+    assert.equal(player(s).drift, 0);
+    tick(s, 350);
+    assert.equal(player(s).x, 0);
+  }
+  assert.ok(inertia[0] < 0 && inertia[1] > 0 && inertia[2] > inertia[1]);
+  assert.ok(overshoot[0] === 0 && overshoot[1] > 0 && overshoot[2] > overshoot[1]);
+});
+
+test("미끄러지는 실제 위치로 콘 충돌을 판정하고 차선 복귀까지 틱 간격에 무관", () => {
+  for (const weather of ["rain", "snow"]) {
+    function simulate(step) {
+      const s = weatherRace(weather);
+      // 220ms 후 오른쪽 콘 통과. 120ms에 방향을 바꿔도 관성으로 오른쪽에 남는다.
+      Object.assign(s.drivers.p0, { speed: 25, distance: GAP - 5.5 });
+      turn(s, "p0", 1);
+      tick(s, 120);
+      turn(s, "p0", -1);
+      for (let ms = 0; ms < 400; ms += step) tick(s, step);
+      assert.equal(player(s).speed, 10);
+      assert.equal(player(s).boostMs, 0);
+      assert.equal(s.drivers.p0.slowUntil, start + 220 + 1050);
+      return player(s);
+    }
+    assert.deepEqual(simulate(400), simulate(10));
+  }
+});
+
+test("비행기 반전 관성과 손을 놓은 뒤 양축 이동 거리는 맑음 < 비 < 눈", () => {
+  const coast = [], reversal = [];
+  for (const weather of weathers) {
+    const s = weatherRace(weather, true);
+    steer(s, 0.5, -0.5);
+    tick(s, 200);
+    const before = player(s);
+    const reverse = structuredClone(s);
+    steer(reverse, -0.5, 0.5);
+    tick(reverse, 100);
+    reversal.push(player(reverse).x - before.x);
+    steer(s, 0, 0);
+    tick(s, 900);
+    const stopped = player(s);
+    coast.push(stopped.x - before.x);
+    close(stopped.altitude, -stopped.x);
+    assert.deepEqual([stopped.vx, stopped.vy], [0, 0]);
+    tick(s, 100);
+    assert.equal(player(s).x, stopped.x);
+  }
+  for (const values of [coast, reversal]) assert.ok(values[0] < values[1] && values[1] < values[2]);
+});
+
+test("날씨별 조이스틱 응답에 맞춰 경계 도달 뒤 250ms에 절벽 충돌, 신호 단절 시 관성만 적용", () => {
+  const hits = [];
+  for (const weather of weathers) {
+    function simulate(step) {
+      const s = weatherRace(weather, true);
+      for (let t = 0; t < 800; t += step) {
+        if (t % 400 === 0) steer(s, 1, 0);
+        tick(s, step);
+        assert.ok(player(s).x <= 1);
+      }
+      assert.equal(player(s).edgeHit, "cliff");
+      return player(s).slowMs;
+    }
+    const remaining = simulate(400);
+    assert.equal(remaining, simulate(10));
+    hits.push(remaining);
+    const s = weatherRace(weather, true);
+    steer(s, 1, 0);
+    tick(s, 1300);
+    assert.equal(player(s).x, 1);
+    assert.equal(player(s).slowMs, 0);
+    assert.equal(player(s).vx, 0);
+  }
+  assert.ok(hits[0] < hits[1] && hits[1] < hits[2]);
+});
+
+test("비·눈 재접속 시 자동차는 오프라인 시간만큼 정지하고 드리프트 취소, 비행기는 관성 해제", () => {
+  for (const weather of ["rain", "snow"]) {
+    for (const flight of [false, true]) {
+      const s = weatherRace(weather, flight);
+      if (flight) steer(s, 0.5, 0.5);
+      else {
+        act(s, "drift");
+        turn(s, "p0", 1);
+      }
+      tick(s, 120);
+      const p = player(s);
+      syncDrive(s, []);
+      tick(s, 5000);
+      const copy = JSON.parse(JSON.stringify(s));
+      syncDrive(copy, players.slice(0, 1));
+      assert.equal(player(copy).x, p.x);
+      tick(copy, 30);
+      if (flight) {
+        assert.equal(player(copy).x, p.x);
+        assert.equal(player(copy).altitude, p.altitude);
+      } else {
+        assert.ok(player(copy).x > p.x && player(copy).x < 1);
+        tick(copy, 400);
+        assert.equal(player(copy).x, 1);
+        assert.equal(player(copy).charge, 0);
+      }
+    }
+  }
+});
 
 test("바깥 링 수집 후 249ms까지 안전, 250ms에 절벽 충돌, 유지 신호로 감속 연장 불가", () => {
   const s = race(true);
@@ -607,9 +805,10 @@ test("경계에 닿기 직전 반전과 모서리 정지의 틱 독립성", () =
   for (const key of ["x", "altitude", "vx", "vy"]) close(a[key], b[key]);
 });
 
-test("조이스틱 이동 중 행 통과 시점의 소수 좌표로 링·테두리·벽·기뢰 판정", () => {
-  for (const [x, y, ms, impact, rings] of [
-    [1, -1, 150, null, 1], [1, -1, 250, "rim", 0], [1, 1, 230, "wall", 0], [0, 0, 200, "mine", 0],
+test("조이스틱 이동 중 행 통과 시점의 소수 좌표로 중앙·스침·벽·기뢰 판정", () => {
+  for (const [x, y, ms, impact, rings, center] of [
+    [1, -1, 150, null, 1, true], [1, -1, 250, null, 1, false],
+    [1, 1, 230, "wall", 0, false], [0, 0, 200, "mine", 0, false],
   ]) {
     for (const step of [10, 800]) {
       const s = race(true);
@@ -620,7 +819,39 @@ test("조이스틱 이동 중 행 통과 시점의 소수 좌표로 링·테두�
       const p = player(s);
       assert.equal(p.impact, impact);
       assert.equal(p.rings, rings);
+      assert.equal(p.boostMs, center ? 1250 - 800 + ms : 0);
+      assert.equal(p.item, center ? "shield" : null);
       assert.equal(p.slowMs, impact ? 1050 - 800 + ms : 0);
+    }
+  }
+});
+
+test("비·눈 30명 45초 주행과 비행은 10ms·100ms 틱에서 동일한 충돌과 결과를 전송", () => {
+  function simulate(weather, flight, step) {
+    const s = { ...race(flight, 30), weather };
+    for (let ms = 0; ms < 45000; ms += 100) {
+      for (const [i, {id}] of players.entries()) {
+        const angle = ms / 470 + i * 1.5;
+        if (flight) steerFlight(s, id, Math.cos(angle), Math.sin(angle));
+        else if (ms % 300 === 0) {
+          driveAction(s, id, "drift");
+          turn(s, id, Math.cos(angle));
+        }
+      }
+      for (let t = 0; t < 100; t += step) tick(s, step);
+    }
+    return driveFrame(s).players;
+  }
+  for (const weather of ["rain", "snow"]) {
+    for (const flight of [false, true]) {
+      const fine = simulate(weather, flight, 10);
+      const coarse = simulate(weather, flight, 100);
+      for (const [i, p] of fine.entries()) {
+        for (const key of Object.keys(p)) {
+          if (["x", "altitude", "targetAltitude", "vx", "vy"].includes(key)) close(p[key], coarse[i][key]);
+          else assert.equal(p[key], coarse[i][key], key);
+        }
+      }
     }
   }
 });

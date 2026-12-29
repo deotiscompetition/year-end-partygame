@@ -5,6 +5,7 @@ import { RHYTHM_LANES, type GameDef, type Run, type TeamRank } from "./engine";
 import type { ArenaFrame } from "./arena";
 
 export const MAX_PLAYERS = 500;
+export const MAX_SOLO_PLAYERS = 50;
 export const MAX_TEAMS = 30;
 export const MAX_ENTRY_ATTEMPTS = 10;
 export const COUNTDOWN_MS = 3000;
@@ -145,6 +146,7 @@ export const clientMessage = z.discriminatedUnion("t", [
   z.strictObject({t:z.literal("driveAction"),action:z.enum(["up","down","drift","use","boost"])}),
   z.strictObject({ t: z.literal("trail"), action: z.enum(["shake","left","right","use","jump","slide"]) }),
   z.strictObject({ t: z.literal("tagItem") }),
+  z.strictObject({t:z.literal("blasterAim"),angle:z.number().finite(),fire:z.boolean()}),
   z.strictObject({ t: z.literal("waterDrop") }),
   z.strictObject({ t: z.literal("waterBlock"), active: z.boolean() }),
   z.strictObject({ t: z.literal("flightStick"), x: z.number().min(-1).max(1), y: z.number().min(-1).max(1) }),

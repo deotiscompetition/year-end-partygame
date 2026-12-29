@@ -1,3 +1,5 @@
+import type {RaceWeather} from "@/game/drive";
+import {makeFinish} from "./RaceFinish";
 import {raceResolution} from "./raceResolution";
 import * as T from "three";
 import {flightRow,GAP} from "@/game/drive";
@@ -5,12 +7,13 @@ import {createCanyon,canyonX,riverY} from "./FlightCanyon";
 import {createPlane} from "./DriveKart";
 import type {RaceView} from "./DriveWorld";
 
-export function mountFlightWorld(canvas:HTMLCanvasElement,seed:number){
+export function mountFlightWorld(canvas:HTMLCanvasElement,seed:number,weather:RaceWeather){
   const context=canvas.getContext("webgl2",{alpha:true,antialias:true});
   if(!context)return;
   const renderer=new T.WebGLRenderer({canvas,context,alpha:true,antialias:true});
   const scene=new T.Scene(),camera=new T.PerspectiveCamera(56,1,.1,180);
-  scene.fog=new T.FogExp2(0xc3e1f7,.011);
+  const finish=makeFinish(scene,true);
+  scene.fog=new T.FogExp2(weather==="rain"?0x798fa6:0xc3e1f7,weather==="sun"?.011:.018);
   // Extend the panorama below the horizon so it also fills the reflected sky.
   const sky=document.createElement("canvas");sky.width=1774;sky.height=2218;
   const ctx=sky.getContext("2d")!;
@@ -18,6 +21,7 @@ export function mountFlightWorld(canvas:HTMLCanvasElement,seed:number){
   const skyMap=new T.CanvasTexture(sky);skyMap.colorSpace=T.SRGBColorSpace;scene.background=skyMap;
   const mountain=new Image();
   mountain.onload=()=>{
+    ctx.filter=weather==="rain"?"grayscale(75%) brightness(55%)":weather==="snow"?"saturate(50%) brightness(120%)":"none";
     ctx.drawImage(mountain,0,0,1774,887);
     const fade=ctx.createLinearGradient(0,355,0,824);
     fade.addColorStop(0,"#accfe500");fade.addColorStop(.48,"#acd6f291");fade.addColorStop(1,"#a3d7ef");
@@ -25,8 +29,8 @@ export function mountFlightWorld(canvas:HTMLCanvasElement,seed:number){
     skyMap.needsUpdate=true;
   };
   mountain.src="/flight-sky.webp";
-  const canyon=createCanyon(scene,seed);
-  const sun=new T.DirectionalLight(0xfff4de,2.4);
+  const canyon=createCanyon(scene,seed,weather);
+  const sun=new T.DirectionalLight(weather==="sun"?0xfff4de:0xd9efff,weather==="rain"?1:2.4);
   sun.position.set(8,12,3);scene.add(sun,new T.HemisphereLight(0xfffaf1,0x829cc8,1.24));
   const pose=new T.Object3D(),projected=new T.Vector3();
   const amber=new T.MeshStandardMaterial({color:0xffae09,emissive:0x9c4500});
@@ -86,7 +90,7 @@ export function mountFlightWorld(canvas:HTMLCanvasElement,seed:number){
   let sample:RaceView["car"]|undefined;
   const clamp=T.MathUtils.clamp;
   const resolution=raceResolution();
-  function draw({car,rivals,looks}:RaceView,now:number,w:number,h:number,reduced:boolean){
+  function draw({car,rivals,looks}:RaceView,now:number,w:number,h:number,reduced:boolean,finishGap:number){
     const dt=Math.min(100,now-last),blend=1-Math.exp(-dt/62);
     last=now;
     if(sample!==car){sample=car;stampTime=now;}
@@ -169,10 +173,16 @@ export function mountFlightWorld(canvas:HTMLCanvasElement,seed:number){
         projected.copy(plane.position).project(camera);
       }
     }
+    finish.root.visible=finishGap<=120;
+    if(finish.root.visible){
+      finish.root.position.set(ahead(d+finishGap),0,-finishGap);
+      finish.root.rotation.y=-Math.atan((canyonX(d+finishGap+1)-canyonX(d+finishGap-1))*.5);
+    }
     renderer.render(scene,camera);
     return [(projected.x+1)*w/2,(1-projected.y)*h/2];
   }
   return {draw,dispose(){
+    finish.dispose();
     mountain.onload=null;skyMap.dispose();canyon.dispose();pilots.forEach(p=>p.plane.dispose());
     scene.traverse(obj=>{if(obj instanceof T.Mesh)obj.geometry.dispose();});
     for(const m of [badge,amber,light,danger,dark,bubble.material,course,course.material,shadow.material,shadowMap])m.dispose();

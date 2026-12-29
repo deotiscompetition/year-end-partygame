@@ -8,6 +8,8 @@ import type { TagLooks } from "@/game/protocol";
 import { AvatarArt } from "./AvatarArt";
 import { mountSea } from "./DriveSea";
 import { FlightStick } from "./FlightStick";
+import {precipitation,skyLabel} from "./RaceWeather";
+import type {RaceWeather} from "@/game/drive";
 import css from "./DriveArena.module.css";
 
 type Car = DriveFrame["players"][number];
@@ -26,7 +28,7 @@ function Kart({ car, looks, main, ahead }: { car: Car; looks: TagLooks; main: bo
 }
 
 // 24m 앞에서 도로 폭이 절반이 되는 투영을 차량과 코스에 함께 사용한다.
-function Track({ view, seed,flight }: {view:RaceView;seed:number;flight:boolean}) {
+function Track({ view, seed,flight,weather }: {view:RaceView & {deadline:number|null};seed:number;flight:boolean;weather:RaceWeather}) {
   const {car,looks,rivals}=view;
   const [fallback,setFallback]=useState(false);
   const model=useRef<HTMLCanvasElement>(null);
@@ -42,10 +44,11 @@ function Track({ view, seed,flight }: {view:RaceView;seed:number;flight:boolean}
     const bolt=new Path2D("M3 -59L-16 -31H-3L-8 -13L16 -42H3L10 -59Z");
     const reduced=matchMedia("(prefers-reduced-motion: reduce)");
     const background=seaCanvas.current!;
-    const sea=flight?undefined:mountSea(background);
+    const drops=precipitation(weather);
+    const sea=flight?undefined:mountSea(background,weather);
     const layer=model.current!;
     let world:ReturnType<typeof mountDriveWorld>;
-    try{world=flight?mountFlightWorld(layer,seed):mountDriveWorld(layer,seed);}catch{world=undefined;}
+    try{world=flight?mountFlightWorld(layer,seed,weather):mountDriveWorld(layer,seed,weather);}catch{world=undefined;}
     function lost(){
       world?.dispose();world=undefined;layer.hidden=true;setFallback(true);
     }
@@ -81,7 +84,10 @@ function Track({ view, seed,flight }: {view:RaceView;seed:number;flight:boolean}
         g.lineTo(...point(r,near)); g.lineTo(...point(l,near));
         g.fillStyle = color; g.fill();
       }
-      const anchor=world?.draw(goal.current,now,w,h,reduced.matches);
+      const {deadline}=goal.current;
+      const remaining=deadline===null?Infinity:Math.max(0,deadline-Date.now());
+      const finishGap=remaining*.024;
+      const anchor=world?.draw(goal.current,now,w,h,reduced.matches,finishGap);
       if(!world&&flight){
         for(let i=4;i>=1;i--){
           const row=Math.floor(d/GAP)+i,z=depth(row*GAP-d);
@@ -169,8 +175,19 @@ function Track({ view, seed,flight }: {view:RaceView;seed:number;flight:boolean}
         }
       }
       }
+      if(!world&&remaining<=5000){
+        const z=depth(finishGap),size=w*z/24;
+        g.save();
+        g.translate(w*.5,flight?h*(.29-.16*z):h*(.24+.52*z));
+        for(let i=-12;i<12;i++)for(let j=0;j<2;j++){
+          g.fillStyle=(i+j)%2?"#fff":"#0a1335";
+          g.fillRect(i*size,j*size,size+.5,size+.5);
+        }
+        g.restore();
+      }
       if(!reduced.matches){
         g.save();
+        drops?.(g,w,h,now,state.speed);
         const turbo=state.speed>25;
         const [cx,cy]=anchor??point(lane,1);
         if(turbo){
@@ -207,11 +224,20 @@ function Track({ view, seed,flight }: {view:RaceView;seed:number;flight:boolean}
         }
         g.restore();
       }
+      if(remaining<=5000){
+        g.save();
+        const size=Math.max(13,Math.min(h*.042,w*.04,29));
+        g.translate(w*.97-size*4,Math.max(63,h*(w>h?.16:.24)));
+        g.fillStyle="#091833e8";g.beginPath();g.roundRect(-size*4,-size,size*8,size*2,size);g.fill();
+        g.font="900 "+size+"px sans-serif";g.textAlign="center";g.textBaseline="middle";
+        g.fillStyle="#ffdc52";g.fillText(remaining<=150?"FINISH!":"결승까지 "+Math.ceil(remaining/1000)+"초",0,0);
+        g.restore();
+      }
       timer=requestAnimationFrame(draw);
     }
     timer=requestAnimationFrame(draw);
     return ()=>{cancelAnimationFrame(timer);layer.removeEventListener("webglcontextlost",lost);world?.dispose();sea?.dispose();};
-  },[seed,flight]);
+  },[seed,flight,weather]);
   return <>
     <canvas ref={seaCanvas} aria-hidden className="absolute inset-0 h-full w-full" />
     <canvas ref={model} aria-hidden className="absolute inset-0 h-full w-full" />
@@ -225,11 +251,12 @@ function Track({ view, seed,flight }: {view:RaceView;seed:number;flight:boolean}
 type Action="boost"|"drift"|"up"|"down"|"use";
 const keys:Record<string,Action>={ArrowUp:"up",ArrowDown:"down",KeyD:"drift",Space:"boost",KeyE:"use"};
 const heights=["저공","중간","고공"];
-export function DriveArena({frame,looks,playerId,onMove,onAction}:{
+export function DriveArena({frame,looks,playerId,onMove,onAction,end=null,offset=0}:{
+  end?:number|null;offset?:number;
   onAction?:(action:Action)=>void;
   frame:DriveFrame; looks:TagLooks; playerId?:string; onMove?:(x:number,y:number)=>void;
 }) {
-  const {players,flight=false}=frame;
+  const {players,flight=false,weather="sun"}=frame;
   const car = playerId ? players.find(p=>p.id===playerId) : players[0];
   useEffect(()=>{
     if (!onMove) return;
@@ -264,15 +291,15 @@ export function DriveArena({frame,looks,playerId,onMove,onAction}:{
     return true;
   });
   return <div className={css.layout}>
-    <div className={css.track} data-flight={flight} aria-label={flight?"스카이 윙스 경기장":"해안도로 경기장"}>
-      <Track key={frame.road} flight={flight} view={{car,looks,rivals}} seed={frame.road}/>
+    <div className={css.track} data-flight={flight} data-weather={weather} aria-label={flight?"스카이 윙스 경기장":"해안도로 경기장"}>
+      <Track weather={weather} key={frame.road} flight={flight} view={{car,looks,rivals,deadline:end===null?null:end-offset}} seed={frame.road}/>
       {car.edgeHit&&<div className={css.edgeFlash} data-left={car.x<0} aria-hidden/>}
       <div className={css.hud}>
         <span className={css.driver}>
           <AvatarArt avatar={looks[car.id]?.avatar??null} base={looks[car.id]?.avatarBase} className={css.portrait}/>
           {rank}위 / {players.length}명
         </span>
-        <span>{Math.floor(car.distance)} m</span><span>{Math.round(car.speed*3.6)} km/h</span>
+        <span>{Math.floor(car.distance)} m</span><span>{skyLabel[weather]} · {Math.round(car.speed*3.6)} km/h</span>
       </div>
       <div className={css.hint}>{flight?"현재 "+heights[Math.round(car.altitude)+1]+" · ":""}{hint}</div>
       <div className={css.status} data-impact={!!impact}>{impact?impact+" 충돌 · 감속 중":car.speed<16?"충돌! 감속 중":car.boostMs>0?"⚡ 터보!":car.shieldMs>0?"방패 "+(car.shieldMs/1000).toFixed(1)+"초":playerId?"":car.name+" 선두"}</div>

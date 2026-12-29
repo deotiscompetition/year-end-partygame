@@ -1,3 +1,4 @@
+import type {RaceWeather} from "@/game/drive";
 import * as T from "three";
 
 const period=320;
@@ -6,7 +7,7 @@ export const canyonX=(s:number)=>10*Math.sin(phase(s))+3.6*Math.sin(2*phase(s)+.
 export const riverY=-10;
 
 // 계곡은 고정된 지형을 두 구간 이어 붙인다. 한 구간이 카메라 뒤로 빠지면 앞으로 순환한다.
-export function createCanyon(scene:T.Scene,seed:number){
+export function createCanyon(scene:T.Scene,seed:number,weather:RaceWeather){
   const noise=`
     float hash21(vec2 p){
       vec3 q=fract(p.xyx*vec3(.1031,.1030,.0973));
@@ -94,6 +95,14 @@ export function createCanyon(scene:T.Scene,seed:number){
   forest.setAttribute("position",new T.Float32BufferAttribute(leaves,3));
   forest.setAttribute("uv",new T.Float32BufferAttribute(coords,2));
   const foliage=new T.MeshBasicMaterial({map:fir,side:T.DoubleSide,alphaTest:.48});
+  if(weather==="snow"){
+    foliage.onBeforeCompile=shader=>{
+      shader.fragmentShader=shader.fragmentShader.replace("#include <map_fragment>",`
+        #include <map_fragment>
+        diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.87,.94,1.),smoothstep(.045,.26,diffuseColor.g));
+      `);
+    };
+  }
   group.add(new T.Mesh(forest,foliage));
   const rock=new T.MeshLambertMaterial({side:T.DoubleSide,vertexColors:true,map:granite});
   rock.onBeforeCompile=shader=>{
@@ -110,6 +119,7 @@ export function createCanyon(scene:T.Scene,seed:number){
         +texture2D(map,p.xz).rgb*weight.y
         +texture2D(map,p.xy).rgb*weight.z;
       diffuseColor.rgb*=base*2.1;
+      ${weather==="snow"?"diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.86,.93,1.),smoothstep(.08,.68,abs(axis.y)+base.r*.46));":""}
       diffuseColor.rgb*=.48+.52*smoothstep(-10.,3.,localPoint.y);
     `);
   };
