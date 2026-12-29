@@ -13,6 +13,7 @@ in vec2 uv;
 uniform sampler2D coast;
 uniform float t;
 uniform float travel;
+uniform vec2 framing;
 out vec4 color;
 
 float hash(vec2 p){
@@ -35,7 +36,8 @@ void swell(vec2 p,vec2 dir,float k,float speed,float amp,inout vec3 offset,inout
 void main(){
   vec2 sun=vec2(.808,.058);
   vec2 ray=uv-sun;
-  vec3 base=texture(coast,uv).rgb;
+  vec2 st=vec2((uv.x-.5)*framing.x+.5+framing.y,uv.y);
+  vec3 base=texture(coast,st).rgb;
   float water=smoothstep(.249,.31,uv.y)*smoothstep(.015,.18,base.b-base.r);
   if(water>.001){
     float z=max(.055,uv.y-.22);
@@ -48,9 +50,9 @@ void main(){
     float grain=noise(p*vec2(16,25)+t*.55);
     vec3 normal=normalize(vec3(-slope.x,1.,-slope.y+.18*(grain-.5)));
     vec2 distort=(offset.xy+vec2(.0,offset.z)+normal.xz*.025)*z*.78;
-    vec3 sea=texture(coast,uv+distort).rgb;
+    vec3 sea=texture(coast,st+distort*.56).rgb;
     // 수면의 반사와 얕은 파도 마루의 투과광
-    vec3 sky=texture(coast,vec2(uv.x,.24-z*.55)+distort*1.8).rgb;
+    vec3 sky=texture(coast,vec2(st.x,.24-z*.55)+distort*1.8).rgb;
     sea=mix(sea,sky,.16*(1.-z));
     sea+=vec3(.02,.13,.12)*smoothstep(.004,.041,offset.z);
     sea*=.97+.23*normal.z;
@@ -58,7 +60,7 @@ void main(){
     float path=exp(-14.*pow(abs(uv.x-sun.x),2.));
     sea+=vec3(1.,.94,.7)*shine*(.12+.85*path)*smoothstep(.24,.82,grain);
     float foam=smoothstep(.032,.049,offset.z+.022*(grain-.5));
-    sea=mix(sea,vec3(.86,1.,1.),foam*.78);
+    sea=mix(sea,vec3(.86,1.,1.),foam*.46);
     base=mix(base,sea,water);
   }
   float angle=atan(ray.y,ray.x);
@@ -98,10 +100,15 @@ export function mountSea(canvas:HTMLCanvasElement){
     gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,image);
     ready=true;
   };
-  image.src="/drive-lagoon.webp";
+  const framing=gl.getUniformLocation(program,"framing");
+  let wide:boolean|undefined;
   return {
     draw(now:number,d:number,w:number,h:number){
-      if(!ready||now-last<32||gl.isContextLost())return;
+      if(wide!==(w>h)){
+        wide=w>h;
+        image.src=wide?"/drive-coast.webp":"/drive-lagoon.webp";
+      }
+      if(!ready||now-last<16||gl.isContextLost())return;
       last=now;
       const scale=Math.min(devicePixelRatio,2.5,Math.sqrt(1600000/(w*h)));
       const width=Math.round(w*scale),height=Math.round(h*scale);
@@ -109,6 +116,9 @@ export function mountSea(canvas:HTMLCanvasElement){
         canvas.width=width;canvas.height=height;
         gl.viewport(0,0,width,height);
       }
+      const crop=wide?Math.min(.94,w/h/2.345):1;
+      const heading=.322*Math.cos(d*.023)+.184*Math.cos(d*.046);
+      gl.uniform2f(framing,crop,Math.min(.12,(1-crop)*.88)*heading);
       gl.uniform1f(time,now*.001);
       gl.uniform1f(travel,d);
       gl.drawArrays(gl.TRIANGLES,0,3);

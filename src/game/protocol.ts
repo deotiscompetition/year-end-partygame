@@ -147,6 +147,7 @@ export const clientMessage = z.discriminatedUnion("t", [
   z.strictObject({ t: z.literal("tagItem") }),
   z.strictObject({ t: z.literal("waterDrop") }),
   z.strictObject({ t: z.literal("waterBlock"), active: z.boolean() }),
+  z.strictObject({ t: z.literal("flightStick"), x: z.number().min(-1).max(1), y: z.number().min(-1).max(1) }),
   z.strictObject({ t: z.literal("tagMove"), x: z.number().min(-1).max(1), y: z.number().min(-1).max(1) }),
   z.strictObject({ t: z.literal("avatar"), avatar: z.string().length(AVATAR_CELLS).regex(new RegExp("^[0-" + AVATAR_PALETTE.length + "]+$")).nullable(), avatarBase: z.custom<AvatarBase>(isAvatarBase) }),
   // at은 입력이 실제로 일어난 서버 기준 시각입니다. 묶어 보내도 골인 순서가 밀리지 않습니다.

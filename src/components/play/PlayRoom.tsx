@@ -1,4 +1,5 @@
 "use client";
+import { RotateCw, Smartphone } from "lucide-react";
 import { isArena } from "@/game/engine";
 
 import { useSearchParams } from "next/navigation";
@@ -115,7 +116,7 @@ export function PlayRoom() {
   const canEditAvatar = stage.phase !== "countdown" && stage.phase !== "playing";
   return (
     <main className="flex h-dvh flex-col overflow-hidden">
-      <header className="flex items-center justify-between gap-2 border-b border-line px-4 py-2 text-sm">
+      <header className={`flex items-center justify-between gap-2 border-b border-line px-4 py-2 text-sm ${connected&&stage.phase==="playing"&&["drive","flight"].includes(stageGame(stage)?.id??"")?"landscape:hidden":""}`}>
         <span className="truncate font-bold">{personal.nickname}{stage.mode === "team" && ` · ${stage.teams.find(team => team.id === personal.teamId)?.name}`}</span>
         {canEditAvatar && !editingAvatar && (
           <button type="button" className="ml-auto shrink-0 rounded-lg border border-gold/60 px-3 py-2 font-bold text-gold"
@@ -196,6 +197,15 @@ function ProfileStep({ team, disabled, onBack, onSubmit }: { team?: TeamInfo; di
 
 type Send = ReturnType<typeof useRoom>["send"];
 
+function RotatePhone({message}:{message:string}) {
+  return <div className="flex flex-col items-center gap-3 text-gold landscape:hidden">
+    <div aria-hidden className="flex items-center gap-3">
+      <Smartphone size={38} className="text-mist" /><RotateCw size={24} /><Smartphone size={48} className="rotate-90" />
+    </div>
+    <strong className="text-xl">{message}</strong>
+  </div>;
+}
+
 function Phase({ stage, personal, live, offset, send, motionReady, onMotionReady }: { stage: StageView; personal: Personal; live: LiveRank | null; offset: number; send: Send; motionReady: boolean; onMotionReady: () => void }) {
   const now = useNow(100);
   const def = stageGame(stage);
@@ -215,6 +225,19 @@ function Phase({ stage, personal, live, offset, send, motionReady, onMotionReady
       );
     case "rules":
       if (!def) return null;
+      if (def.id === "flight" || def.id === "drive") {
+        const flight=def.id==="flight";
+        if(!flight)preload("/drive-coast.webp",{as:"image"});
+        else for(const name of ["sky","granite","fir"])preload("/flight-"+name+".webp",{as:"image"});
+        return <section className="flex h-full flex-col items-center justify-center-safe gap-5 overflow-y-auto bg-cover bg-center p-5 text-center landscape:gap-2 landscape:p-3"
+          style={{backgroundImage:`linear-gradient(#05183266,#071732e8 60%),url(/${flight?"flight-sky":"drive-coast"}.webp)`}}>
+          <h2 className="text-3xl font-black drop-shadow-lg landscape:text-2xl">{def.name}</h2>
+          <RotatePhone message={def.rules[0]} />
+          <ol className="grid max-w-3xl gap-3 rounded-2xl border border-white/20 bg-slate-950/65 p-4 text-left text-sm leading-relaxed landscape:grid-cols-3">
+            {def.rules.slice(1).map((rule,i)=><li key={rule}><b className="mr-2 text-cyan-200">0{i+1}</b>{rule}</li>)}
+          </ol>
+        </section>;
+      }
       if (def.id === "mole") {
         preload("/mole.webp", { as: "image" });
         preload("/mole-park.webp", { as: "image" });
@@ -229,7 +252,8 @@ function Phase({ stage, personal, live, offset, send, motionReady, onMotionReady
       );
     case "countdown":
       return (
-        <section className="flex h-full items-center justify-center">
+        <section className="flex h-full flex-col items-center justify-center gap-5">
+          {(def?.id==="flight"||def?.id==="drive")&&<RotatePhone message={def.rules[0]}/>}
           <p key={secondsLeft(stage.phaseEndsAt, now, offset)} className="pop text-9xl font-black text-gold">{secondsLeft(stage.phaseEndsAt, now, offset)}</p>
         </section>
       );
