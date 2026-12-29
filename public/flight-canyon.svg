@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 900" preserveAspectRatio="none">
+<defs>
+<linearGradient id="sky" x2="0" y2="1">
+<stop stop-color="#1884ef"/><stop offset=".17" stop-color="#80e1ff"/><stop offset=".32" stop-color="#ffedc3"/><stop offset="1" stop-color="#fff"/>
+</linearGradient>
+<linearGradient id="river" x2="0" y2="1"><stop stop-color="#95efe1"/><stop offset="1" stop-color="#0a83aa"/></linearGradient>
+<radialGradient id="sun"><stop stop-color="#fff"/><stop offset=".16" stop-color="#fffcdc"/><stop offset="1" stop-color="#fff4c2" stop-opacity="0"/></radialGradient>
+<g id="cliff"><path fill="#a75540" d="M0 113L105 161 138 309 222 355 0 1400Z"/><path fill="#d07c4a" d="M0 122L108 174 44 674Z"/><path fill="#6bb341" d="M0 108L105 153 112 178 0 146Z"/><path fill="#503f48" d="M0 526L159 402 0 1010Z"/><path fill="#398151" d="M0 482L152 390 160 418 0 547Z"/></g>
+</defs>
+<path fill="url(#sky)" d="M0 0H600V900H0Z"/>
+<circle cx="432" cy="116" r="108" fill="url(#sun)"/>
+<path fill="#fff" opacity=".85" d="M46 89q16-27 43-15q23-51 65 5q27-8 39 10ZM308 148q12-28 34-12q12-38 44 0q29-2 34 12Z"/>
+<path fill="#85b6ca" d="M0 304L117 186 201 259 277 167 333 216 384 157 600 312V900H0Z"/>
+<path fill="white" d="M238 214L277 167 320 205 279 191 269 205 264 194ZM349 198L384 157 432 192 382 177Z"/>
+<path fill="url(#river)" d="M0 300H600V900H0Z"/>
+<use href="#cliff"/><use href="#cliff" transform="translate(600 0) scale(-1 1)"/>
+</svg>

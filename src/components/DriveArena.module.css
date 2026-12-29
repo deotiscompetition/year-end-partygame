@@ -1,16 +1,22 @@
 .layout {display:flex;height:100%;justify-content:center;background:#0f1836}
-.track {position:relative;width:min(100%,85dvh);height:100%;overflow:hidden;isolation:isolate;user-select:none;background:linear-gradient(#2189ef,#9feaff 15%,#fff4cf 20%,#137dc9 20%,#1ed9ec 45%,#b7fff6 60%,#ffe1a2 60%);font-weight:900}
-.sun {position:absolute;top:11%;left:68%;width:12%;aspect-ratio:1;border-radius:50%;background:#fff9c2;box-shadow:0 0 35px #fff88a}
-.track:before {content:"";position:absolute;top:13%;height:10%;width:100%;background:linear-gradient(#4cb8a7,#2078a2);clip-path:polygon(0 0,10% 20%,15% 60%,30% 39%,47% 90%,67% 99%,89% 45%,100% 22%,100% 100%,0 100%)}
-.kart {position:absolute;aspect-ratio:1/1.2;transform:translateX(-50%);transition:left .1s linear,width .1s linear,bottom .1s linear;filter:drop-shadow(0 3px 2px #15153760)}
-.name,.status,.hud span {background:#0c1546dc;border:1px solid #ffffff55;border-radius:99px;padding:.3em .65em;white-space:nowrap}
+.track {position:relative;flex:1;min-width:0;height:100%;overflow:hidden;isolation:isolate;user-select:none;background:#17b8d2 url("/drive-lagoon.webp") center top/100% 100% no-repeat;font-weight:900}
+.bodywork{position:absolute;bottom:0;left:0;width:100%;aspect-ratio:9/4;background:url("/drive-kart.webp") center/contain no-repeat}
+.kart[data-rival=true] .bodywork{filter:hue-rotate(213deg)}
+.kart{background:radial-gradient(ellipse 54% 10% at 46% 94%,#050d29f5 15%,#111933b0 60%,transparent 100%)}
+.bodywork:after{content:"";position:absolute;inset:0;background:radial-gradient(circle at 21% 49%,#fffdddac,transparent 14%),radial-gradient(circle at 79% 49%,#fffdddac,transparent 14%)}
+.kart[data-boost=true] .bodywork{filter:drop-shadow(0 4px 5px #53ddff)}
+.kart[data-rival=true][data-boost=true] .bodywork{filter:hue-rotate(213deg) drop-shadow(0 4px 5px #53ddff)}
+.kart {position:absolute;aspect-ratio:1/1.16;transform:translateX(-50%);transition:left .1s linear,width .1s linear,bottom .1s linear;filter:drop-shadow(0 3px 2px #15153760)}
+.name,.status,.hud>span {background:#0c1546dc;border:1px solid #ffffff55;border-radius:99px;padding:.3em .65em;white-space:nowrap}
+.hud .driver{display:flex;align-items:center;gap:.3em;padding:.1em .7em .1em .1em;color:#ffe289}
+.portrait{width:2.65em;aspect-ratio:1;background:#79d4ff;border-radius:50%}
 .name,.status {position:absolute;left:50%;transform:translateX(-50%);font-size:clamp(11px,2dvh,18px)}
 .name {bottom:100%;max-width:8em;overflow:hidden;text-overflow:ellipsis}
 .status {bottom:15%;color:#ffe76a;z-index:121}
 .hud,.controls {position:absolute;display:flex;align-items:center;justify-content:space-between;left:3%;width:94%;z-index:122}
 .hud {top:2%;font-size:clamp(11px,min(3.6vw,2.3dvh),20px);font-variant-numeric:tabular-nums}
 .controls {bottom:3%}
-.controls button {touch-action:manipulation;width:27%;height:clamp(44px,10dvh,85px);background:linear-gradient(#5f70ed,#3b35ab);border:2px solid white;border-radius:22px;box-shadow:0 5px #221961;font-size:26px}
+.controls button {touch-action:manipulation;width:27%;height:clamp(44px,10dvh,85px);background:linear-gradient(#43caff,#196be4 51%,#1448b9 52%,#153fa5);border:2px solid #dcfaff;border-radius:22px;box-shadow:inset 0 3px 0 #ffffff42,0 5px #0a235b,0 8px 9px #080c2859;font-size:26px}
 .controls button:active {transform:translateY(4px);background:#fa5479}
 .ranks {width:35%;overflow:auto;padding:1em;font-weight:bold;background:#192749}
 .ranks div {display:flex;align-items:center;gap:.6em;padding:.4em 0;border-bottom:1px solid #ffffff25;font-variant-numeric:tabular-nums}
@@ -24,3 +30,19 @@
   .kart[data-boost="true"]:after {left:65%}
 }
 @media(prefers-reduced-motion:reduce){.kart{transition:none}}
+
+.status[data-impact=true]{color:#fff6cd;background:#ac2415;border:2px solid #ffcb66}
+@media(max-height:480px){.track[data-flight=true] .status{bottom:auto;top:17%;left:16%}}
+.hint{position:absolute;top:clamp(46px,9%,80px);left:50%;transform:translateX(-50%);background:#101935db;padding:6px 13px;border-radius:24px;white-space:nowrap;font-size:clamp(11px,3vw,16px)}
+.plane{position:absolute;transform:translate(-50%,-50%) rotate(-90deg);font-size:68px;color:#ff9933}
+.status:empty{display:none}
+.controls{gap:4px;bottom:2.5%;max-width:680px;left:50%;transform:translateX(-50%)}
+.controls button{flex:1;width:auto;min-width:0;padding:0 1px;border-radius:14px;font-size:clamp(11px,3.1vw,17px);font-weight:900;height:clamp(46px,8dvh,70px);border-width:1px;color:white}
+.controls button:first-child,.controls button:last-child{font-size:20px}
+.controls button[aria-pressed]{flex:1.42}
+.controls button:disabled{background:#233455dd;color:#cbd6e9;border-color:#7a8eae}
+.controls button[aria-pressed=true],.controls .boost:not(:disabled){background:linear-gradient(#fff28a,#ffac20);color:#44220b}
+.controls small{display:block;font-size:10px}
+@media(max-height:480px){.status{bottom:22%}.hint{top:2%;left:25%;transform:none;font-size:11px}.hud>span:nth-child(2){visibility:hidden}}
+
+.track[data-flight=true]{background:#86dfff url("/flight-canyon.svg") center/100% 100% no-repeat}

@@ -16,7 +16,7 @@ const solo = options.mode === "solo";
 const teamCount = solo ? 0 : Number(options.teams ?? 5);
 const catalog = JSON.parse(readFileSync(new URL("../src/content/games.json", import.meta.url), "utf8"));
 const wanted = options.games?.split(",");
-const games = catalog.games.filter(game => (solo || !["tag","water","drive","wall","lava","zombie","relay","trail"].includes(game.kind)) && (!wanted || wanted.includes(game.id)));
+const games = catalog.games.filter(game => (solo || !["tag","water","drive","flight","wall","lava","zombie","relay","trail"].includes(game.kind)) && (!wanted || wanted.includes(game.id)));
 if (!games.length) throw new Error("선택 가능한 게임이 없습니다. 술래잡기는 --mode=solo 전용입니다.");
 const wsUrl = code => `${base.replace(/^http/, "ws")}/api/rooms/${code}/ws`;
 
@@ -274,7 +274,9 @@ function playBot(bot, def, seed, startedAt, endsAt) {
       case "lava":
       case "zombie":
       case "drive":
+      case "flight":
       case "tag":
+        if (def.kind==="drive"||def.kind==="flight") send(bot.socket,{t:"driveAction",action:["boost","use",def.kind==="drive"?"drift":index%2?"down":"up"][index++%3]});
         if (def.kind === "tag") {
           send(bot.socket, { t: "tagDash" });
           if (index++ % 5 === 0) send(bot.socket,{ t:"tagItem" });
@@ -341,11 +343,11 @@ for (const def of sequence) {
   if (["wall", "lava", "zombie"].includes(def.kind)) {
     await until(() => tagSnapshot?.startedAt === startedAt && tagSnapshot.frame.survival === def.kind && tagSnapshot.frame.players.length >= playerCount, def.id+" 전원 접속");
   }
-  if (["water", "drive"].includes(def.kind)) {
+  if (["water", "drive","flight"].includes(def.kind)) {
     await until(() => tagSnapshot?.startedAt === startedAt && tagSnapshot.frame.players.length >= playerCount, def.id + " 전원 접속");
     const frame = tagSnapshot.frame;
     assert(frame.players.every(p => !p.name.includes("이름")), "실명 노출");
-    if (def.kind === "drive") assert(frame.players.length === playerCount && Number.isFinite(frame.road), "차량 수");
+    if (def.kind === "drive"||def.kind==="flight") assert(frame.players.length === playerCount && Number.isFinite(frame.road), "차량 수");
     else assert(frame.size > 0 && frame.players.every(p => p.hp >= 0 && p.hp <= 3), "물풍선 체력");
   }
   if (def.kind === "relay") {

@@ -18,6 +18,7 @@ const games = [
   }, advanceRelay, relayFrame],
   ["tag", newTag(0), syncTagPlayers, steerTag, advanceTag, tagFrame],
   ["water", newWater(0,42,30), syncWaterPlayers, steerWater, advanceWater, waterFrame],
+  ["flight", { time:0,road:42,drivers:{},flight:true }, syncDrive, turn, advanceDrive, driveFrame],
   ["drive", { time:0,road:42,drivers:{} }, syncDrive, turn, advanceDrive, driveFrame],
   ...["wall","lava","zombie"].map(k=>[k,newSurvival(k,0,42,30),syncSurvival,steerSurvival,advanceSurvival,survivalFrame])
 ];

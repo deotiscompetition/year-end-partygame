@@ -6,6 +6,7 @@ import { dashTag, useTagItem as activateTagItem } from "../src/game/tag";
 import { encodeArena } from "../src/game/arenaWire";
 import { shakeRelay } from "../src/game/relay";
 import { trailAction } from "../src/game/trail";
+import { driveAction } from "../src/game/drive";
 import { blockWater, dropWater } from "../src/game/water";
 import { arenas, isArena } from "../src/game/engine";
 import { applyInput, liveValue, newRun, rankPlayers, rankTeams, REFLEX_MAX_DELAY_MS, REFLEX_NO_RESPONSE_MS, valueLabel, type GameDef, type PlayerRank, type Run, type TeamRank } from "../src/game/engine";
@@ -217,6 +218,12 @@ export class Room extends DurableObject<Env> {
         this.broadcastScreen({ t: "plazaPlayer", player: this.plazaPlayer(player) });
         return;
       }
+      case "driveAction":
+        if(attachment.role==="player" && attachment.playerId && room.mode==="solo" && room.phase==="playing"
+          && room.tag && "drive" in room.tag && room.phaseEndsAt!==null && Date.now()<room.phaseEndsAt){
+          driveAction(room.tag.drive,attachment.playerId,message.action);
+        }
+        return;
       case "trail": {
         const now = Date.now();
         if (attachment.role === "player" && attachment.playerId && room.mode === "solo" && room.phase === "playing"
