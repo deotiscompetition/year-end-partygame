@@ -6,12 +6,13 @@ import { useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { TagView } from "@/components/TagGame";
 import { useTrailSound } from "@/components/useTrailSound";
+import { LiveGames } from "./LiveGames";
 import { CharacterPlaza } from "@/components/screen/CharacterPlaza";
 import { WelcomeBillboard } from "@/components/screen/WelcomeBillboard";
 import { RankingView, RoundResult } from "@/components/screen/NeonBoard";
 import { categoryLabel, ConnectionEnded, gameById, GameArt, games, Notice, QrImage, stageGame } from "@/components/shared";
 import { averageLabel, type GameDef } from "@/game/engine";
-import type { PlazaPlayer, ServerMessage, StageView, TeamView } from "@/game/protocol";
+import type { PlazaPlayer, PlazaScores, StageView, TeamView } from "@/game/protocol";
 import { secondsLeft, useNow, useRoom } from "@/room/useRoom";
 
 const noSubscribe = () => () => {};
@@ -24,7 +25,7 @@ export function ScreenRoom() {
   const key = params.get("key") ?? "";
   const [error, setError] = useState("");
   const [plaza, setPlaza] = useState<PlazaPlayer[]>([]);
-  const [records, setRecords] = useState<Extract<ServerMessage, { t: "plazaScores" }> | null>(null);
+  const [records, setRecords] = useState<PlazaScores | null>(null);
   const { stage, tag, tagLooks, offset, connected, ended, reconnect, send } = useRoom({
     code,
     hello: () => (key ? { t: "screen", key } : null),
@@ -92,7 +93,7 @@ export function ScreenRoom() {
         {tab === "progress" && stage.phase === "select" && <Select stage={stage} url={url} />}
         {tab === "progress" && stage.phase === "rules" && <Rules def={stageGame(stage)!} />}
         {tab === "progress" && stage.phase === "countdown" && <Countdown stage={stage} offset={offset} />}
-        {tab === "progress" && stage.phase === "playing" && <Playing looks={tagLooks} tag={tag} stage={stage} offset={offset} players={plaza} scores={records?.startedAt === stage.startedAt ? new Map(records.scores) : undefined} />}
+        {tab === "progress" && stage.phase === "playing" && <Playing key={stage.startedAt} looks={tagLooks} tag={tag} stage={stage} offset={offset} players={plaza} report={records?.startedAt === stage.startedAt ? records : undefined} />}
         {tab === "progress" && stage.phase === "result" && <RoundResult stage={stage} />}
         {tab === "progress" && stage.phase === "final" && <Final stage={stage} />}
       </div>
@@ -285,14 +286,14 @@ function Countdown({ stage, offset }: { stage: StageView; offset: number }) {
   );
 }
 
-function Playing({ stage, offset, players, scores, tag, looks }: {
+function Playing({ stage, offset, players, report, tag, looks }: {
   looks: ReturnType<typeof useRoom>["tagLooks"];
   tag: ReturnType<typeof useRoom>["tag"];
-  stage: StageView; offset: number; players: PlazaPlayer[]; scores?: ReadonlyMap<string, string>;
+  stage: StageView; offset: number; players: PlazaPlayer[]; report?: PlazaScores;
 }) {
   const now = useNow();
   const def = gameById(stage.gameId)!;
-  const ranked = [...stage.teams].sort((a, b) => b.average - a.average);
+  const teamById = new Map(stage.teams.map(t=>[t.id,t]));
   return (
     <div className="flex h-full flex-col gap-3 [&>section]:flex-1">
       <div className="flex items-center gap-3">
@@ -301,16 +302,20 @@ function Playing({ stage, offset, players, scores, tag, looks }: {
         <span className="rounded-full bg-gold px-5 py-1 text-3xl font-black tabular-nums text-night">{secondsLeft(stage.phaseEndsAt, now, offset)}</span>
       </div>
       {stage.mode === "team" && (
-        <ul aria-label="조 평균" className="flex max-h-24 flex-wrap gap-2 overflow-auto">
-          {ranked.map(team => (
-            <li key={team.id} className="rounded-lg bg-panel px-3 py-1 font-bold">
-              <span style={{ color: team.color }}>{team.name}</span> <span className="tabular-nums">{averageLabel(def, team.average)}</span>
-            </li>
-          ))}
+        <ul aria-label="실시간 조 순위" className="flex shrink-0 gap-2 overflow-x-auto">
+          {(report?.teams??[]).map(row => {
+            const team = teamById.get(row.teamId);
+            return team && <li key={team.id} className="whitespace-nowrap rounded-lg bg-panel px-3 py-1 font-bold">
+              <span style={{ color: team.color }}>{row.members ? row.rank+"위 " : ""}{team.name}</span>{" "}
+              <span className="tabular-nums">{row.members ? row.average.toFixed(1)+"점" : "대기"}</span>
+              {!!row.members && <small className="ml-2 text-mist">{averageLabel(def,team.average)}</small>}
+            </li>;
+          })}
         </ul>
       )}
       {isFieldGame(def.id) || isArena(def.kind) ? <div className="min-h-0 flex-1"><TagView looks={looks} frame={tag} offset={offset} end={stage.phaseEndsAt} /></div> :
-        <CharacterPlaza players={players} teams={stage.teams} scores={scores} playing />}
+        report?.feeds && players.length ? <LiveGames def={def} players={players} teams={stage.teams} report={report}/> :
+        <CharacterPlaza players={players} teams={stage.teams} scores={report && new Map(report.scores)} playing />}
     </div>
   );
 }

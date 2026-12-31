@@ -5,9 +5,10 @@ import * as T from "three";
 import {GAP,roadRow,type DriveFrame} from "@/game/drive";
 import type {TagLooks} from "@/game/protocol";
 import {createKart} from "./DriveKart";
+import {driveEffects,wheelTrail} from "./DriveEffects";
 
 type Car=DriveFrame["players"][number];
-export type RaceView={car:Car;rivals:Car[];looks:TagLooks};
+export type RaceView={car:Car;rivals:Car[];looks:TagLooks;broadcast?:boolean};
 export type RivalLabel=(name:string,position:T.Vector3,ownPlane?:T.Vector3)=>void;
 const laneWidth=3.65;
 const bend=(s:number)=>14*Math.sin(s*.023)+4*Math.sin(s*.046);
@@ -141,9 +142,13 @@ export function mountDriveWorld(canvas:HTMLCanvasElement,seed:number,weather:Rac
     scene.add(zone);
     return {cone,boost,coin,crate,zone};
   });
-  type Vehicle={kart:ReturnType<typeof createKart>;shade:T.Mesh;lane:number;distance:number;steer:number;slide:number;look:TagLooks[string];main:boolean;seen:number};
+  const effects=driveEffects(scene,weather);
+  type Vehicle={
+    kart:ReturnType<typeof createKart>;shade:T.Mesh;trail:ReturnType<typeof wheelTrail>;
+    lane:number;distance:number;steer:number;slide:number;speed:number;
+    look:TagLooks[string];main:boolean;seen:number;
+  };
   const cars=new Map<string,Vehicle>();
-  let frame=0;
   function remove(v:Vehicle){
     scene.remove(v.kart.root,v.shade);v.kart.dispose();
   }
@@ -154,32 +159,65 @@ export function mountDriveWorld(canvas:HTMLCanvasElement,seed:number,weather:Rac
   }
   const resolution=raceResolution();
   let sample:Car|undefined,received=0;
-  let d=0,owner="",follow=0,boost=0,last=0;
+  let d=0,owner="",follow=0,boost=0,last=0,pace=0,bank=0,slip=0;
   const projected=new T.Vector3();
-  function draw({car,looks,rivals}:RaceView,now:number,w:number,h:number,reduced:boolean,finishGap:number,label?:RivalLabel){
-    const dt=Math.min(100,now-last);last=now;
+  function draw({car,looks,rivals,broadcast=false}:RaceView,now:number,w:number,h:number,reduced:boolean,finishGap:number,label?:RivalLabel){
+    const dt=T.MathUtils.clamp(now-last,0,100);last=now;
     const smooth=1-Math.exp(-dt/65);
-    if(owner!==car.id){d=car.distance;follow=car.x;owner=car.id;}
+    const initial=!owner||(!broadcast&&owner!==car.id);
+    if(initial){d=car.distance;follow=car.x;pace=car.speed;bank=slip=boost=0;}
+    // 추월할 때 현재 화면의 진행 방향과 속도를 이어 간다. 먼 선두가 퇴장한 경우에만 거리를 좁힌다.
+    if(owner!==car.id&&broadcast)d=T.MathUtils.clamp(d,car.distance-4,car.distance+4);
+    owner=car.id;
     if(sample!==car){sample=car;received=now;}
     const lead=Math.min(.1,Math.max(0,now-received)*.001);
     d+=(car.distance+car.speed*lead-d)*smooth;
     const ratio=resolution(w,h,dt);
     const width=Math.round(w*ratio),height=Math.round(h*ratio);
     if(canvas.width!==width||canvas.height!==height)renderer.setSize(width,height,false);
-    follow+=(car.x-follow)*(1-Math.exp(-dt/115));
-    boost+=((car.speed>25&&!reduced?1:0)-boost)*(1-Math.exp(-dt/205));
-    camera.aspect=w/h;camera.fov=58+boost*4;camera.updateProjectionMatrix();
-    locate(camera,d,d-8.6,follow*laneWidth*.86,4.95);
-    camera.rotation.set(-.285+Math.atan((slope(d+12)-slope(d))/12),yaw(d+3),0,"YXZ");
+    pace+=(car.speed-pace)*(1-Math.exp(-dt/210));
+    boost+=((car.speed>25?1:0)-boost)*(1-Math.exp(-dt/195));
+    camera.aspect=w/h;
+    if(broadcast){
+      // 8m 뒤 차량까지 들어오는 전광판. 도로 접선 위에서 선두 그룹의 중앙을 따라간다.
+      let lo=car.x,hi=car.x;
+      for(const p of rivals){
+        if(Math.abs(p.distance-car.distance)>8.5)continue;
+        lo=Math.min(lo,p.x);hi=Math.max(hi,p.x);
+      }
+      const center=(lo+hi)*.5;
+      follow=initial?center:follow+(center-follow)*(1-Math.exp(-dt/330));
+      const back=T.MathUtils.clamp(9.6+9.2/camera.aspect,15.6,33);
+      const focus=d-3.5,angle=yaw(focus);
+      locate(camera,d,focus,follow*laneWidth*.58,6.45);
+      camera.rotation.set(0,angle,0,"YXZ");
+      camera.translateZ(back-3.5);
+      camera.rotation.x=-Math.atan2(5.85,back-3.5)+.035;
+      camera.fov=63+(reduced?0:boost*1.8);
+    }else{
+      const acceleration=reduced?0:T.MathUtils.clamp((car.speed-pace)/14,-1,1);
+      const momentum=reduced?0:T.MathUtils.clamp((pace-24)/12,-1,1);
+      const turbo=reduced?0:boost;
+      const turn=T.MathUtils.clamp((car.x-follow)*1.85,-1,1);
+      bank+=(turn-bank)*(1-Math.exp(-dt/98));
+      slip+=(car.drift-slip)*(1-Math.exp(-dt/135));
+      follow+=(car.x-follow)*(1-Math.exp(-dt/(reduced?82:108)));
+      const lean=reduced?0:bank*.027+slip*.028;
+      camera.fov=58+momentum*2.4+turbo*4.8+acceleration*1.6;
+      locate(camera,d,d-8.6-turbo*.36-acceleration*.32,follow*laneWidth*.86-lean*5.5,4.95-momentum*.24);
+      camera.rotation.set(-.285+Math.atan((slope(d+12)-slope(d))/12)+momentum*.019,
+        yaw(d+3)-lean*.57,lean,"YXZ");
+      camera.updateMatrixWorld();
+      // 급커브와 차선 전환이 겹쳐도 뒤 범퍼가 세로 화면 안에 들어오도록 보정한다.
+      const lane=cars.get(car.id)?.lane??car.x;
+      locate(pose,d,d,(lane+(car.x-lane)*smooth)*laneWidth,.45);
+      projected.copy(pose.position).applyMatrix4(camera.matrixWorldInverse);
+      const margin=Math.max(0,-projected.z*.49*camera.aspect-1.67);
+      camera.translateX(projected.x-T.MathUtils.clamp(projected.x,-margin,margin));
+    }
+    camera.updateProjectionMatrix();
     camera.updateMatrixWorld();
-    // 급커브와 차선 전환이 겹쳐도 뒤 범퍼가 세로 화면 안에 들어오도록 보정한다.
-    const lane=cars.get(car.id)?.lane??car.x;
-    locate(pose,d,d,(lane+(car.x-lane)*smooth)*laneWidth,.45);
-    projected.copy(pose.position).applyMatrix4(camera.matrixWorldInverse);
-    const margin=Math.max(0,-projected.z*.49*camera.aspect-1.67);
-    camera.translateX(projected.x-T.MathUtils.clamp(projected.x,-margin,margin));
-    camera.updateMatrixWorld();
-    const start=Math.floor(d/2)*2-14;
+    const start=Math.floor(d/2)*2-(broadcast?34:14);
     index=0;
     for(let i=0;i<=100;i++){
       const s=start+i*2;
@@ -213,47 +251,70 @@ export function mountDriveWorld(canvas:HTMLCanvasElement,seed:number,weather:Rac
     pos.needsUpdate=true;map.repeat.y=200/12;map.offset.y=-(start+200)/12;
     blocks.count=index;blocks.instanceMatrix.needsUpdate=true;blocks.instanceColor!.needsUpdate=true;
     for(let i=0;i<items.length;i++){
-      const row=Math.floor(car.distance/GAP)+i+1,{cone,turbo}=roadRow(seed,row);
+      // 전광판의 마지막 슬롯은 후속 차량이 아직 지나지 않은 직전 장애물에 쓴다.
+      const lastSlot=i===items.length-1;
+      const next=Math.floor(car.distance/GAP)+i+1;
+      const row=broadcast&&lastSlot?next-items.length:next;
+      const {cone,turbo}=roadRow(seed,row);
       const item=items[i];
-      const padRow=i===items.length-1?row-items.length:row;
+      const padRow=lastSlot?next-items.length:next;
       item.zone.visible=padRow>0;
+      item.cone.visible=item.boost.visible=row>0;
       locate(item.zone,d,padRow*GAP+2.2,roadRow(seed,padRow).turbo*laneWidth,.082);
       locate(item.cone,d,row*GAP,cone*laneWidth,.035);
       locate(item.boost,d,row*GAP,turbo*laneWidth,.035);
-      item.crate.visible=row%2===0;
+      item.crate.visible=row>0&&row%2===0;
       locate(item.crate,d,row*GAP,-(cone+turbo)*laneWidth,1.16);
       if(!reduced)item.crate.rotateY(now*.0017);
       item.coin.position.y=1.32+(reduced?0:Math.sin(now*.004)*.16);
       item.coin.rotation.y=reduced?0:Math.sin(now*.003)*.54;
     }
-    frame++;
+    effects.begin(now,bend(d),slope(d),-d,reduced);
     for(let i=-1;i<rivals.length;i++){
       const p=i<0?car:rivals[i];
       const main=p===car,look=looks[p.id];
       let v=cars.get(p.id);
-      if(!v||v.main!==main||v.look?.avatar!==look?.avatar||v.look?.avatarBase!==look?.avatarBase){
+      if(!v||v.look?.avatar!==look?.avatar||v.look?.avatarBase!==look?.avatarBase){
         if(v)remove(v);
-        v={kart:createKart(look,main),shade:shadow(3.55,4.4),distance:p.distance,lane:p.x,steer:0,slide:0,look,main,seen:frame};
+        v={kart:createKart(look,main),shade:shadow(3.55,4.4),trail:wheelTrail(),
+          distance:p.distance,lane:p.x,steer:0,slide:0,speed:p.speed,look,main,seen:now};
         cars.set(p.id,v);scene.add(v.kart.root,v.shade);
       }
-      v.seen=frame;
+      if(v.main!==main){v.main=main;v.kart.setMain(main);}
+      if(!v.kart.root.visible){
+        v.lane=p.x;v.distance=p.distance;v.speed=p.speed;v.trail.at=-Infinity;
+        v.steer=v.slide=0;
+        v.kart.root.visible=v.shade.visible=true;
+      }
+      v.seen=now;
       const turn=T.MathUtils.clamp((p.x-v.lane)*2.6,-1,1);
       v.steer+=(turn-v.steer)*(1-Math.exp(-dt/82));
-      v.slide+=(p.drift-v.slide)*(1-Math.exp(-dt/105));
+      v.slide+=(p.drift-v.slide)*(1-Math.exp(-dt/(p.drift?75:145)));
+      v.speed+=(p.speed-v.speed)*(1-Math.exp(-dt/190));
+      const impulse=reduced?0:T.MathUtils.clamp((p.speed-v.speed)/12,-1,1);
       const steer=v.steer;
-      v.lane+=(p.x-v.lane)*smooth;v.distance=main?d:v.distance+(p.distance+p.speed*lead-v.distance)*smooth;
+      v.lane+=(p.x-v.lane)*smooth;
+      v.distance=main&&!broadcast?d:v.distance+(p.distance+p.speed*lead-v.distance)*smooth;
       const root=v.kart.root;
       locate(root,d,v.distance,v.lane*laneWidth,.035);
-      root.rotateY(-v.slide*.82-steer*.46*(1-Math.abs(v.slide)));root.rotateZ(steer*.052);
+      const heading=-v.slide*.82-steer*.46*(1-Math.abs(v.slide));
+      root.rotateY(heading);
       if(main){shield.visible=p.shieldMs>0;shield.position.copy(root.position);shield.position.y+=.9;}
-      v.kart.update(v.distance,p.speed,steer,reduced?0:now*.001);
+      v.kart.update(v.distance,p.speed,steer,reduced?0:now*.001,v.slide,impulse);
+      if(main||Math.abs(v.distance-d)<28)effects.emit(root,v.trail,v.slide,p.speed>25);
       locate(v.shade,d,v.distance,v.lane*laneWidth-.12,.055);
+      v.shade.rotateY(heading);
       if(!main&&v.distance-d<=48){
         projected.copy(root.position);projected.y+=2.8;projected.project(camera);
         label?.(p.name,projected);
       }
     }
-    for(const [id,v] of cars)if(v.seen!==frame){remove(v);cars.delete(id);}
+    // 근접 순위가 바뀔 때 잠시 빠진 차는 숨겨 뒀다가 같은 인스턴스로 복귀시킨다.
+    for(const [id,v] of cars)if(v.seen!==now){
+      v.kart.root.visible=v.shade.visible=false;
+      if(now-v.seen>800){remove(v);cars.delete(id);}
+    }
+    effects.draw(camera);
     finish.root.visible=finishGap<=120;
     if(finish.root.visible){
       locate(finish.root,d,d+finishGap,0);
@@ -263,6 +324,7 @@ export function mountDriveWorld(canvas:HTMLCanvasElement,seed:number,weather:Rac
     return [(projected.x+1)*w/2,(1-projected.y)*h/2];
   }
   return {draw,dispose(){
+    effects.dispose();
     finish.dispose();
     cars.forEach(remove);
     arrows.dispose();padMaterial.dispose();

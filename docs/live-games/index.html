@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>경기 중계 설계 · 연말 대항전</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;max-width:1240px;background:#090f21;color:#f2f6ff;font:16px/1.6 system-ui,sans-serif;padding:4vw;word-break:keep-all}
+header{display:flex;align-items:center;justify-content:space-between;gap:1em;flex-wrap:wrap;color:#93a8c7}
+header strong{font-size:14px;letter-spacing:.1em;color:#5df3dc}h1{margin:.5em 0 .1em;font-size:clamp(26px,4.1vw,52px);letter-spacing:-.05em}
+h2{margin:0;font-size:clamp(20px,2.4vw,30px);letter-spacing:-.04em}
+p{color:#bed1e6;margin:.55em 0}nav{display:flex;gap:8px;flex-wrap:wrap;margin:24px 0}
+a{color:#87dcff}nav a{background:#172440;color:#d2e2f8;padding:.48em .96em;border-radius:9px;text-decoration:none;font-weight:700}
+nav a[aria-current=true],nav a:hover{color:#081229;background:#66f6dc}img{display:block;width:100%;height:auto;border:1px solid #293b5e;border-radius:16px}
+article{display:grid;grid-template-columns:minmax(0,2.5fr) minmax(215px,1fr);gap:clamp(15px,2.8vw,40px);align-items:start}
+section{min-width:0}article strong{font-size:14px;color:#ffd165;display:block;margin-bottom:.55rem}
+footer{margin:30px 0 5px;border-top:1px solid #34415b;padding-top:18px;color:#9eb3cd;font-size:14px}
+@media(max-width:850px){article{display:flex;flex-direction:column}nav{font-size:14px}body{padding:5vw}}
+</style>
+<header><strong>연말 대항전　/　경기 중계 설계</strong><span>로컬 경기 캡처 · 2026.12.31</span></header>
+<h1>전광판에서 경기를 따라가는 방법</h1>
+<p>종목을 선택하면 참가자의 동작과 전광판에서 볼 수 있는 정보를 확인할 수 있습니다. 이미지를 누르면 원본 크기로 열립니다.</p>
+<nav aria-label="장면 선택"></nav>
+<article>
+  <a id="original" href="drive-screen.png"><img id="shot" src="drive-screen.png" alt="코스타 드라이브 중계"></a>
+  <section aria-live="polite"><strong id="mode"></strong><h2 id="heading"></h2><p id="experience"></p><p id="action"></p></section>
+</article>
+<footer>전광판은 서버의 경기 기록과 참가자의 캐릭터로 장면을 그립니다. 휴대폰의 다른 앱이나 알림, 입력한 문장과 퀴즈 답안은 공유되지 않습니다. 예시 화면은 로컬 테스트 방에서 촬영했고 실제 방송에는 그 방의 참가자만 등장합니다.</footer>
+<script>
+const scenes=[
+["drive-screen","자동차","선두 추적","1위가 바뀌면 카메라도 넘어갑니다","차선을 바꾸면 운전자가 몸을 기울이고, 드리프트를 하면 바퀴 자국과 불꽃이 남습니다. 중계에서는 최대 8m 뒤의 차까지 한 장면에 담습니다.","순위표에서 관전할 선수를 고르세요. 선두 자동 추적을 누르면 다시 1위를 따라갑니다. 스카이 윙스도 같은 방식입니다."],
+["shake-wide","흔들기 · 휴대폰","참가자 조작","짧게 흔들면 응원봉을 한 번 휘두릅니다","한 동작에서 튀는 센서값을 걸러냅니다. 움직임이 잦아들면 다음 스윙을 받습니다.","휴대폰을 꼭 잡고 가볍게 흔들거나 휘두르기를 누르세요. 캐릭터의 손과 몸이 함께 회전하고 봉 끝에 빛이 남습니다."],
+["shake-six","흔들기 · 전광판","조 대항전","같은 무대에 네 명이 섭니다","무대의 빛과 봉은 조 색을 따릅니다. 참가자가 다섯 명 이상이면 6초마다 다음 묶음으로 넘어갑니다. 추월해도 각자 서 있는 자리는 그대로입니다.","원하는 선수를 고르면 한 명만 크게 볼 수 있습니다. 분할 보기를 누르면 다시 여러 선수가 등장합니다."],
+["paint-chase","협동 경기","전체 지도와 선두 추적","누가 어느 곳을 칠하는지 보여줍니다","전체 지도를 5초, 개인 선두의 뒤쪽을 8초 보여줍니다. 페인트, 땅따먹기, 잡초, 과일, 물길에 같은 방식을 적용했습니다.","전체 지도나 선두 추적을 고르면 해당 구도를 유지합니다. 왼쪽 순위표에서 보이는 선수를 직접 지정할 수도 있습니다."],
+["race-screen","100m 달리기","분할 보기","발걸음과 거리 차이를 함께 봅니다","선수마다 서버가 확인한 거리까지 캐릭터가 달립니다. 공동 순위와 미참여를 구별하고 조 순위는 최종 판정과 같은 기준으로 계산합니다.","전광판의 개인 순위에서 한 명을 누르면 확대됩니다. 일반 종목 18개에 분할 화면을 적용했습니다."],
+["keys-multi","건반 따라치기","조별 동시 관전","각자 연주하는 모습을 모아 봅니다","일반 종목에서는 득점과 실패를 캐릭터 동작으로 재현합니다. 어떤 건반을 눌렀는지 등 답안 자체는 전광판에 보내지 않습니다.","상단에서 조 순위와 기록 평균을, 오른쪽에서 개인 순위와 현재 기록을 확인하세요."]]
+const el=id=>document.getElementById(id),nav=document.querySelector('nav')
+for(const [id,label] of scenes){const a=document.createElement('a');a.href='#'+id;a.textContent=label;nav.append(a)}
+function display(){
+ const [id,label,mode,heading,experience,action]=scenes.find(row=>row[0]===location.hash.slice(1))||scenes[0]
+ el('original').href=el('shot').src=id+'.png'
+ el('shot').alt=label+' 경기 캡처'
+ for(const [key,value] of Object.entries({mode,heading,experience,action}))el(key).textContent=value
+ for(const a of nav.children)a.setAttribute('aria-current',String(a.hash==='#'+id))
+}
+window.addEventListener('hashchange',display)
+display()
+</script>
+</html>

@@ -30,6 +30,18 @@ export function FieldGame(props:Props) {
   const view=useRef<HTMLCanvasElement>(null);
   const radar=useRef<HTMLCanvasElement>(null);
   const [chase,setChase]=useState(false);
+  // 관전 지점은 이 전광판에만 적용한다. 선수에게 조작이나 추가 카메라 데이터를 요청하지 않는다.
+  const [director,setDirector]=useState<"auto"|"overview"|"leader">("auto");
+  const [pinned,setPinned]=useState<string>();
+  const [closeup,setCloseup]=useState(false);
+  const selected=pinned && frame.players.find(p=>p.id===pinned);
+  if(pinned && !selected)setPinned(undefined);
+  const follow=!playerId && (selected || (director==="leader" || (director==="auto" && closeup) ? frame.players[0] : undefined));
+  useEffect(()=>{
+    if(playerId || director!=="auto" || pinned || matchMedia("(prefers-reduced-motion: reduce)").matches)return;
+    const timer=setTimeout(()=>setCloseup(!closeup),closeup?8000:5000);
+    return ()=>clearTimeout(timer);
+  },[playerId,director,pinned,closeup]);
   const [broken,setBroken]=useState(false);
   const [attempt,retry]=useState(0);
   const kind=frame.field, size=frame.size;
@@ -159,7 +171,7 @@ export function FieldGame(props:Props) {
       }
       const {frame:f,looks}=current.current;
       input.chase=host.dataset.camera==="chase";
-      const target=world.draw(f,looks,input,time)??-1;
+      const target=world.draw(f,looks,input,time,host.dataset.follow)??-1;
       if(label && hint){
         const valid=target>=0;
         host.dataset.target=String(valid);
@@ -190,7 +202,7 @@ export function FieldGame(props:Props) {
     };
   },[kind,size,playerId,send,startedAt,attempt,ready,mode]);
 
-  return <div className={css.host} ref={root} data-field={kind} data-camera={playerId?chase?"chase":"fps":"overview"}
+  return <div className={css.host} ref={root} data-field={kind} data-camera={playerId?chase?"chase":"fps":follow?"follow":"overview"} data-follow={follow?follow.id:undefined}
       style={{"--team":fieldColor(side)} as CSSProperties}>
     <canvas className={css.world} ref={view} aria-label={mode.title+" 3D 경기장"} />
     {!ready && <p className={css.wait}>경기장에 들어가고 있어요…</p>}
@@ -209,12 +221,24 @@ export function FieldGame(props:Props) {
       <div className={css.stick} data-stick role="group" aria-label="이동 조이스틱"><div/></div>
       <button type="button" className={css.use} data-tool><mode.Icon strokeWidth={2.6}/><b data-label>{mode.action}</b></button>
       <div className={css.help}><span data-hint>{mode.hint}</span><small>WASD 이동 · 드래그 조준 · Space 사용 · V 시점</small></div>
-    </> : <aside className={css.ranks}>
-      <header>실시간 순위 <small>{frame.players.length}명</small></header>
-      {frame.players.slice(0,6).map(p=><div key={p.id}>
-        <i style={{background:fieldColor(p.side)}}/>{frame.players.findIndex(a=>a.score===p.score)+1}<span>{p.name}</span><b>{p.score}점</b>
-      </div>)}
-    </aside>}
+    </> : <>
+      <aside className={css.ranks}>
+        <header>실시간 순위 <small>{frame.players.length}명</small></header>
+        {frame.players.slice(0,6).map(p=><button type="button" key={p.id} aria-label={p.name+" 시점 고정"}
+          aria-pressed={p.id===pinned} data-watching={follow && follow.id===p.id} onClick={()=>setPinned(pinned===p.id?undefined:p.id)}>
+          <i style={{background:fieldColor(p.side)}}/>{frame.players.findIndex(a=>a.score===p.score)+1}<span>{p.name}</span><b>{p.score}점</b>
+        </button>)}
+      </aside>
+      <div className={css.director} role="group" aria-label="중계 카메라">
+        <Camera size={18}/>
+        {(["auto","overview","leader"] as const).map((m,i)=>
+          <button type="button" key={m} aria-pressed={!selected&&director===m} onClick={()=>{
+            setDirector(m);setPinned(undefined);setCloseup(false);
+          }}>{["자동 중계","전체 지도","선두 추적"][i]}</button>)}
+      </div>
+      {follow && <div className={css.focus}><i style={{background:fieldColor(follow.side)}}/>
+        {selected?"선수 고정":"선두 추적"} · {follow.name} · {follow.score}점</div>}
+    </>}
     {broken && <div role="alert" className={css.wait}>3D 화면을 열 수 없습니다. WebGL을 지원하는 브라우저를 이용해 주세요.
       <button onClick={()=>{setBroken(false);retry(a=>a+1);}}>다시 연결</button></div>}
   </div>;

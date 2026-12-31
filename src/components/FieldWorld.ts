@@ -98,6 +98,7 @@ export function fieldWorld(canvas:HTMLCanvasElement, map:HTMLCanvasElement|null,
   const paintRadar=map && radar(map);
   let width=0,height=0,stamp=0,radarStamp=0,x=0,z=0,walk=0;
   let active=false;
+  let subject:string|undefined, bearing=0, elevation=0;
   const motion=window.matchMedia("(prefers-reduced-motion: reduce)");
   function resize(){
     width=canvas.clientWidth;height=canvas.clientHeight;
@@ -114,27 +115,38 @@ export function fieldWorld(canvas:HTMLCanvasElement, map:HTMLCanvasElement|null,
   }
   const observer=new ResizeObserver(resize);observer.observe(canvas);resize();
   return {
-    draw(f:FieldFrame, looks:TagLooks, controls:AimControl, time:number) {
+    draw(f:FieldFrame, looks:TagLooks, controls:AimControl, time:number, watchId?:string) {
       if(!width||!height)return;
       const dt=T.MathUtils.clamp((time-stamp)/1000,0,.1);stamp=time;
-      const me=f.players.find(p=>p.id===playerId);
-      const first=me && !controls.chase;
+      const me=f.players.find(p=>p.id===(playerId??watchId));
+      const watching=!playerId && !!me;
+      const first=me && !watching && !controls.chase;
       let target=-1;
       if(me){
-        const {angle,pitch,moving}=controls;
-        const k=!active||Math.hypot(me.x-x,me.y-z)>2 ? 1 : 1-Math.exp(-dt*24);
+        const changed = subject!==me.id;
+        subject=me.id;
+        const ease = changed || motion.matches ? 1 : 1-Math.exp(-dt*9);
+        if (watching) {
+          const delta=me.angle-bearing;
+          bearing+=Math.atan2(Math.sin(delta),Math.cos(delta))*ease;
+          elevation+=(me.pitch-elevation)*ease;
+        }
+        const angle=watching?bearing:controls.angle;
+        const pitch=watching?elevation:controls.pitch;
+        const moving=controls.moving;
+        const k=changed||!active||Math.hypot(me.x-x,me.y-z)>2 ? 1 : 1-Math.exp(-dt*24);
         x+=(me.x-x)*k;z+=(me.y-z)*k;active=true;
         const look={...me,angle,pitch};
         target=fieldTarget(f,look);
         walk+=((moving?1:0)-walk)*(1-Math.exp(-dt*10));
         const bob=motion.matches?0:walk*Math.sin(time*.015)*.014;
         cam.position.set(x,.83+bob,z);cam.rotation.set(pitch,-angle,0,"YXZ");
-        if(controls.chase){
+        if(controls.chase||watching){
           const backX=-Math.sin(angle),backZ=Math.cos(angle);
           const margin=(pos:number,dir:number)=>dir>0?(size-pos-.085)/dir:dir<0?(.085-pos)/dir:Infinity;
-          const behind=Math.max(.08,Math.min(2.45,margin(x,backX),margin(z,backZ)));
+          const behind=Math.max(.08,Math.min(watching?3.65:2.45,margin(x,backX),margin(z,backZ)));
           const shoulder=Math.min(.8,behind*.46)*Math.min(1,cam.aspect);
-          cam.position.set(T.MathUtils.clamp(x+behind*backX+shoulder*Math.cos(angle),.08,size-.08),2.02+bob,
+          cam.position.set(T.MathUtils.clamp(x+behind*backX+shoulder*Math.cos(angle),.08,size-.08),(watching?2.62:2.02)+bob,
             T.MathUtils.clamp(z+behind*backZ+shoulder*Math.sin(angle),.08,size-.08));
           const point=field==="paint" ? fieldAim(size,look):null;
           // 어깨 시점에서는 몸을 화면 아래에 유지하고 실제 탄착점을 화면에 투영한다.
@@ -156,12 +168,13 @@ export function fieldWorld(canvas:HTMLCanvasElement, map:HTMLCanvasElement|null,
         if(time-radarStamp>75){paintRadar?.(f,me,angle);radarStamp=time;}
         if(first)tools?.update(time,moving,controls.active,fieldColor(me.side));
       }
+      if(!me)subject=undefined;
       cam.visible=!!first;
       actors.update(f,looks,first?me.id:undefined,dt);
       scenery.update(time);
       tiles.update(f,target,time);
       jet?.update(f,cam,first?me.id:undefined,controls,time);
-      renderer.render(scene,playerId ? cam : overhead);
+      renderer.render(scene,playerId || watching ? cam : overhead);
       return target;
     },
     dispose(){

@@ -114,6 +114,15 @@ export type PlayerSummary = { id: string; teamId: string; name: string; nickname
 
 /** 전광판 전용 정보. 참가자 실명과 접속 토큰은 포함하지 않습니다. */
 export type PlazaPlayer = { id: string; nickname: string; teamId: string; avatar: string | null; avatarBase: AvatarBase };
+/** scores의 행 번호를 재사용한다. 참가자의 답안, 타자 원문, 센서값은 전송하지 않는다. */
+export type SpectatorFeed = [row: number, rank: number, value: number, wrong: number, state: 0 | 1 | 2];
+export type PlazaScores = {
+  t: "plazaScores";
+  startedAt: number;
+  scores: [playerId: string, label: string][];
+  feeds?: SpectatorFeed[];
+  teams?: TeamRank[];
+};
 export type TagLooks = Record<string, Pick<PlazaPlayer, "avatar" | "avatarBase">>;
 
 export type Personal = {
@@ -197,7 +206,7 @@ export type ServerMessage =
   | { t: "plaza"; players: PlazaPlayer[] }
   | { t: "plazaPlayer"; player: PlazaPlayer }
   | { t: "plazaRemove"; playerId: string }
-  | { t: "plazaScores"; startedAt: number; scores: [playerId: string, label: string][] }
+  | PlazaScores
   | { t: "entered"; mode: GameMode; teams: TeamInfo[] }
   | { t: "joined"; token: string; personal: Personal }
   | { t: "personal"; personal: Personal }
