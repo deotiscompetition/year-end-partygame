@@ -217,16 +217,18 @@ test("시드 재현, 중도 입장 시 확장, 투척 중 상태 복원과 재�
   assert.deepEqual(waterFrame(state), snapshot);
 });
 
-test("1인 봇의 이동과 공격, 실참가자 입장 시 봇과 투척물 정리", () => {
+test("1인 연습에서는 본인의 투척물만 생성하고 중도 입장자를 추가", () => {
   for (const seed of [0, 25, 280]) {
     const { state, runs, tick } = arena(1, seed);
-    const bot = waterFrame(state).players.find(player => player.id !== "p0");
+    assert.deepEqual(waterFrame(state).players.map(p=>p.id), ["p0"]);
     tick(10000);
-    assert(state.actors[bot.id].score > 0);
-    assert.notDeepEqual([state.actors[bot.id].x, state.actors[bot.id].y], [bot.x, bot.y]);
+    assert.equal(state.bombs.length, 0);
+    dropWater(state, "p0");
+    assert.deepEqual(state.bombs.map(b=>b.owner), ["p0"]);
     assert.deepEqual(Object.keys(runs), ["p0"]);
     syncWaterPlayers(state, roster(2));
-    assert(!state.actors[bot.id] && !state.bombs.some(b => b.owner === bot.id));
+    assert.deepEqual(waterFrame(state).players.map(p=>p.id), ["p0","p1"]);
+    assert.deepEqual(state.bombs.map(b=>b.owner), ["p0"]);
     syncWaterPlayers(state, []);
     assert.equal(waterFrame(state).players.length, 0);
   }

@@ -174,20 +174,27 @@ test("서버가 대각선 속도를 제한하고 잘못된 방향과 역행 시�
 });
 
 for (const kind of GAMES) {
-  test(kind + " 1인 연습 봇과 중도 입장, 이탈·재접속 점수 보존", () => {
+  test(kind + " 1인 연습과 중도 입장, 이탈·재접속 점수 보존", () => {
     const { state, runs, tick, frame } = game(kind, 1);
-    const bot = frame().players.find(p => p.id !== "p0");
-    assert(bot);
+    assert.deepEqual(frame().players.map(p=>p.id), ["p0"]);
+    const start = state.actors.p0.x;
+    steerSurvival(state, "p0", start === 0 ? 1 : -1, 0);
+    tick(200);
+    assert.notEqual(state.actors.p0.x, start);
+    steerSurvival(state, "p0", 0, 0);
     tick(5000);
-    assert.equal(frame().players.length, 2);
+    assert.equal(frame().players.length, 1);
     assert.deepEqual(Object.keys(runs), ["p0"]);
     assert(runs.p0.played);
-    if (kind === "zombie") assert(frame().wave >= 2);
-    else assert(frame().players.find(p => p.id === bot.id).score > 0);
+    if (kind === "zombie") {
+      assert.equal(frame().wave, 1);
+      assert.equal(frame().players[0].infected, false);
+    }
     runs.p1 = newRun();
     runs.p2 = newRun();
     syncSurvival(state, roster(3));
-    assert(!frame().players.some(p => p.id === bot.id));
+    assert.deepEqual(frame().players.map(p=>p.id), ["p0","p1","p2"]);
+    if (kind === "zombie") assert.equal(frame().players.filter(p => p.infected).length, 1);
     assert.equal(frame().players.find(p => p.id === "p1").score, 0);
     tick(500);
     const saved = runs.p0.value;
@@ -201,7 +208,7 @@ for (const kind of GAMES) {
     tick(500);
     assert.equal(frame().players.length, 0);
     syncSurvival(state, roster(1));
-    assert.equal(frame().players.length, 2);
+    assert.deepEqual(frame().players.map(p=>p.id), ["p0"]);
   });
 
   test(kind + " 40명 45초 플레이와 JSON 복원 후 동일한 판정", () => {

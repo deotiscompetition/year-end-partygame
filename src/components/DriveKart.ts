@@ -180,6 +180,28 @@ function makeFace(avatar: string | null) {
   return new THREE.Mesh(surface, new THREE.MeshBasicMaterial({ map: texture, alphaTest: 0.45 }));
 }
 
+// 의상만 같은 선수는 정점 데이터를 공유한다. 얼굴 그림과 동작은 각자 유지한다.
+const drivers = new Map<Look["avatarBase"] | undefined, { geometry: THREE.BufferGeometry; users: number }>();
+function createDriver(look: Look | undefined, material: THREE.Material) {
+  const base = look?.avatarBase;
+  const kit = drivers.get(base) ?? { geometry: makeDriver(look), users: 0 };
+  drivers.set(base, kit);
+  kit.users++;
+  const mesh = new THREE.Mesh(kit.geometry, material);
+  const face = typeof document === "undefined" ? null : makeFace(look?.avatar ?? null);
+  if (face) mesh.add(face);
+  function dispose() {
+    face?.geometry.dispose();
+    face?.material.map?.dispose();
+    face?.material.dispose();
+    if (--kit.users === 0) {
+      drivers.delete(base);
+      kit.geometry.dispose();
+    }
+  }
+  return { mesh, dispose };
+}
+
 export function createKart(look: Look | undefined, main: boolean) {
   const root = new THREE.Group();
   const kit = kits.get(main) ?? makeKit(main);
@@ -195,10 +217,9 @@ export function createKart(look: Look | undefined, main: boolean) {
   const lamps = new THREE.Mesh(kit.lights, led);
   const flame = new THREE.Mesh(kit.fire, jet);
   flame.position.set(0, exhaustY, 1.41);
-  const driver = new THREE.Mesh(makeDriver(look), matte);
+  const rider = createDriver(look, matte);
+  const driver = rider.mesh;
   driver.scale.setScalar(0.51);
-  const face = typeof document === "undefined" ? null : makeFace(look?.avatar ?? null);
-  if (face) driver.add(face);
   chassis.add(driver, lamps, flame);
   const wheels = new THREE.InstancedMesh(kit.wheel, matte, 4);
   wheels.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -238,10 +259,7 @@ export function createKart(look: Look | undefined, main: boolean) {
     disposed = true;
     root.removeFromParent();
     wheels.dispose();
-    driver.geometry.dispose();
-    face?.geometry.dispose();
-    face?.material.map?.dispose();
-    face?.material.dispose();
+    rider.dispose();
     for (const material of [enamel, matte, led, jet]) material.dispose();
     if (--kit.users === 0) {
       kits.delete(main);
@@ -252,10 +270,9 @@ export function createKart(look: Look | undefined, main: boolean) {
   return { root, update, dispose };
 }
 
-export function createPlane(look: Look | undefined,main:boolean){
-  const root=new THREE.Group(),body=new Parts(),prop=new Parts();
+function makePlaneKit(main:boolean){
+  const body=new Parts(),prop=new Parts();
   const paint=main?"#ff4322":"#176ddd",trim=main?"#ffc429":"#40e9ec";
-  const material=new THREE.MeshPhongMaterial({vertexColors:true,shininess:52});
   body.add(new THREE.SphereGeometry(1,28,18).scale(.52,.49,1.68),paint,0,0,0);
   body.add(new THREE.TorusGeometry(.43,.065,8,30).scale(1,1.34,1),ink,0,.4,-.25,PI/2);
   for(const side of sides){
@@ -275,21 +292,35 @@ export function createPlane(look: Look | undefined,main:boolean){
   }
   body.box(trim,0,.38,1.36,.14,.77,.59,.069,-.39);
   body.box(pearl,0,.45,1.41,.15,.13,.61,.05,-.39);
-  const pilot=new THREE.Mesh(makeDriver(look),material);
+  return {
+    users:0, body:body.merge(), prop:prop.merge(),
+    exhaust:new THREE.ConeGeometry(.14,1,14), trail:new THREE.ConeGeometry(.041,1,8),
+  };
+}
+
+const planeKits=new Map<boolean,ReturnType<typeof makePlaneKit>>();
+export function createPlane(look: Look | undefined,main:boolean){
+  const kit=planeKits.get(main)??makePlaneKit(main);
+  planeKits.set(main,kit);
+  kit.users++;
+  const root=new THREE.Group();
+  const material=new THREE.MeshPhongMaterial({vertexColors:true,shininess:52});
+  const rider=createDriver(look,material);
+  const pilot=rider.mesh;
   pilot.scale.setScalar(.55);pilot.position.set(0,.98,-.29);pilot.rotation.y=PI;
-  const face=makeFace(look?.avatar??null);pilot.add(face);
-  const fuselage=new THREE.Mesh(body.merge(),material);
-  const rotor=new THREE.Mesh(prop.merge(),material);rotor.position.z=-1.74;
+  const fuselage=new THREE.Mesh(kit.body,material);
+  const rotor=new THREE.Mesh(kit.prop,material);rotor.position.z=-1.74;
   const jet=new THREE.MeshBasicMaterial({color:0x64faff});
-  const exhaust=new THREE.Mesh(new THREE.ConeGeometry(.14,1,14),jet);
+  const exhaust=new THREE.Mesh(kit.exhaust,jet);
   exhaust.rotation.x=PI/2;exhaust.position.set(1.02,.12,1.04);
   const left=exhaust.clone();left.position.x=-1.02;
   const vapor=new THREE.MeshBasicMaterial({color:0xe2ffff,transparent:true,depthWrite:false});
-  const trail=new THREE.Mesh(new THREE.ConeGeometry(.041,1,8),vapor);
+  const trail=new THREE.Mesh(kit.trail,vapor);
   trail.rotation.x=PI/2;
   const port=trail.clone();
   root.add(port,trail);
   root.add(fuselage,rotor,pilot,exhaust,left);
+  let disposed=false;
   return {root,update(distance:number,speed:number,steer:number,time:number){
     const length=(speed>25?3.5:.65)+Math.abs(steer)*1.7;
     vapor.opacity=Math.min(.66,length*.14);
@@ -301,9 +332,14 @@ export function createPlane(look: Look | undefined,main:boolean){
     left.visible=exhaust.visible=speed>25;
     left.scale.y=exhaust.scale.y=1+.13*Math.sin(time*52);
   },dispose(){
+    if(disposed)return;
+    disposed=true;
     root.removeFromParent();
-    vapor.dispose();trail.geometry.dispose();
-    for(const m of [fuselage,rotor,pilot,face,exhaust])m.geometry.dispose();
-    face.material.map?.dispose();face.material.dispose();material.dispose();jet.dispose();
+    rider.dispose();
+    vapor.dispose();material.dispose();jet.dispose();
+    if(--kit.users===0){
+      planeKits.delete(main);
+      for(const geometry of [kit.body,kit.prop,kit.exhaust,kit.trail])geometry.dispose();
+    }
   }};
 }

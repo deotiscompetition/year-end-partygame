@@ -4,12 +4,13 @@ import catalog from "../src/content/games.json";
 import { advanceArena, newArena, steerArena, syncArena, arenaFrame, type Arena } from "../src/game/arena";
 import { dashTag, useTagItem as activateTagItem } from "../src/game/tag";
 import { encodeArena } from "../src/game/arenaWire";
+import { newField, steerField } from "../src/game/fieldArena";
 import { shakeRelay } from "../src/game/relay";
 import { trailAction } from "../src/game/trail";
 import { driveAction, steerFlight } from "../src/game/drive";
 import { blockWater, dropWater } from "../src/game/water";
 import { aimBlaster } from "../src/game/blaster";
-import { arenas, isArena } from "../src/game/engine";
+import { arenas, isArena, isFieldGame } from "../src/game/engine";
 import { applyInput, liveValue, newRun, rankPlayers, rankTeams, REFLEX_MAX_DELAY_MS, REFLEX_NO_RESPONSE_MS, valueLabel, type GameDef, type PlayerRank, type Run, type TeamRank } from "../src/game/engine";
 import {
   clientMessage, COUNTDOWN_MS, DEFAULT_BILLBOARD_LINES, DEFAULT_BILLBOARD_TICKER, displayName, MAX_ENTRY_ATTEMPTS, MAX_PLAYERS, MAX_SOLO_PLAYERS, rankByScore, TEAM_COLORS, withDuration,
@@ -57,6 +58,7 @@ type RoomState = {
   rounds: RoundRecord[];
   createdAt: number;
   adminToken: string;
+  recoveryHash?: string;
   screenKey: string;
   entryCode: string;
   billboardLines: [string, string, string];
@@ -112,9 +114,10 @@ export class Room extends DurableObject<Env> {
         if (!room.gameIds.length) room.gameIds = gameIdsFor(room.mode);
         for (const id of arenas) delete room.durations[id];
         if (isArena(room.gameId) && ["rules", "countdown", "playing"].includes(room.phase)) this.openSelect();
-        else this.stopTag();
+        else if (!isFieldGame(room.gameId)) this.stopTag();
       }
       if (this.room && Date.now() >= this.room.expiresAt) return;
+      if (this.room?.phase === "playing" && isFieldGame(this.room.gameId) && !this.room.tag) this.openSelect();
       if (this.room?.tag) {
         this.syncTag();
         this.queueTag();
@@ -136,7 +139,8 @@ export class Room extends DurableObject<Env> {
       if (!Number.isSafeInteger(expiresAt) || expiresAt <= createdAt) return new Response("expired", {status:410});
       this.room = {
         code: url.searchParams.get("code") ?? "", title: url.searchParams.get("title") ?? "", mode, screenTab: "progress", leaders: [], gameIds: gameIdsFor(mode), durations: {}, rounds: [], createdAt, access,
-        adminToken, screenKey, entryCode: "", billboardLines: url.searchParams.has("free")
+        adminToken, screenKey, recoveryHash: request.headers.get("X-Creation-Hash") ?? undefined,
+        entryCode: "", billboardLines: url.searchParams.has("free")
           ? ["함께 즐기는", url.searchParams.get("title") || catalog.site.name, "환영합니다"]
           : [...DEFAULT_BILLBOARD_LINES], billboardTicker: DEFAULT_BILLBOARD_TICKER, phase: "lobby", teams: [], players: [],
         gameId: null, seed: 0, phaseEndsAt: null, startedAt: null, runs: {}, teamRanking: [], playerRanking: [], top: [], played: [],
@@ -267,6 +271,15 @@ export class Room extends DurableObject<Env> {
           }
         }
         return;
+      case "fieldMove": {
+        const now = Date.now();
+        if (attachment.role === "player" && attachment.playerId && room.phase === "playing" &&
+          room.startedAt === message.startedAt && room.tag && "field" in room.tag &&
+          room.phaseEndsAt !== null && now < room.phaseEndsAt) {
+          steerField(room.tag.field, attachment.playerId, message.x, message.y, message.angle, message.active, message.pitch);
+        }
+        return;
+      }
       case "input":
         if (attachment.role === "player" && attachment.playerId) this.input(attachment.playerId, message);
         return;
@@ -386,6 +399,7 @@ export class Room extends DurableObject<Env> {
     const room = this.room;
     if (!room) return;
     const task = this.registry().upsert({
+      recoveryHash: room.recoveryHash,
       code: room.code, title: room.title, mode: room.mode, adminToken: room.adminToken, screenKey: room.screenKey, phase: room.phase,
       players: room.players.length, teams: room.teams.length, rounds: room.rounds.length,
       ready: Boolean(room.entryCode) && (room.mode === "solo" || room.teams.length > 0), createdAt: room.createdAt, expiresAt: room.expiresAt,
@@ -434,6 +448,7 @@ export class Room extends DurableObject<Env> {
     const def = this.currentDef();
     if (!def || !room.runs[playerId]) return;
     const now = Date.now();
+    if (isFieldGame(def.id)) return;
     let run = room.runs[playerId];
     for (const { at, input } of message.inputs) {
       run = applyInput(def, run, input, room.seed, Math.max(room.startedAt, now - MAX_INPUT_AGE_MS, Math.min(at, now)), room.startedAt);
@@ -585,8 +600,9 @@ export class Room extends DurableObject<Env> {
     room.startedAt = now;
     // 순간 포착은 가장 늦게 바뀌는 사람도 반응할 시간을 보장합니다.
     room.phaseEndsAt = now + (def.kind === "reflex" ? REFLEX_MAX_DELAY_MS + REFLEX_NO_RESPONSE_MS : def.durationSec * 1000);
-    if (isArena(def.kind)) {
-      room.tag = newArena(def.kind, now, room.seed, room.players.length);
+    if (isFieldGame(def.id) || isArena(def.kind)) {
+      room.tag = isFieldGame(def.id) ? { field: newField(def.id, now, room.seed, room.players.length) }
+        : newArena(def.kind, now, room.seed, room.players.length);
       this.syncTag();
     }
   }
@@ -599,7 +615,10 @@ export class Room extends DurableObject<Env> {
     advanceArena(room.tag, Math.min(now, room.phaseEndsAt), room.runs);
     if (now >= room.phaseEndsAt) return;
     const online = this.onlinePlayers(closing);
-    syncArena(room.tag, room.players.filter(player => online.has(player.id)), room.seed);
+    // 처음 등록된 자리 기준으로 번호를 붙여 접속이 끊겨도 팀 색과 소유권이 밀리지 않는다.
+    syncArena(room.tag, room.players.flatMap(({ id, nickname, teamId }, index) => online.has(id)
+      ? [{ id, nickname, side: room.mode === "solo" ? index + 1 : 1 + room.teams.findIndex(t => t.id === teamId) }]
+      : []), room.seed);
   }
 
   /** 시작·접속 때만 외형 전체를 보내고 기존 연결에는 새로 등장한 한 명만 추가합니다. */
@@ -717,7 +736,10 @@ export class Room extends DurableObject<Env> {
     const byId = new Map(room.players.map(player => [player.id, player]));
     return ids.flatMap(id => {
       const player = byId.get(id);
-      return player ? [{ nickname: player.nickname, display: displayName(player), teamId: player.teamId, label: valueLabel(def, room.runs[id]), value: liveValue(def, room.runs[id]) }] : [];
+      return player ? [{
+        nickname: player.nickname, display: displayName(player), teamId: player.teamId,
+        label: valueLabel(def, room.runs[id]), value: liveValue(def, room.runs[id]),
+      }] : [];
     });
   }
 

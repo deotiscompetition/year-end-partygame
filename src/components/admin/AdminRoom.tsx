@@ -1,12 +1,15 @@
 "use client";
-import { arenas, isArena } from "@/game/engine";
+import { arenas, isArena, REFLEX_MAX_DELAY_MS, REFLEX_NO_RESPONSE_MS } from "@/game/engine";
 
 import { useSearchParams } from "next/navigation";
 import { useState, useSyncExternalStore, type FormEvent } from "react";
 import { RoundStats } from "@/components/admin/RoundStats";
+import { GamePrograms } from "@/components/admin/GamePrograms";
 import { categoryLabel, ConnectionEnded, gameById, GameArt, games, Notice, PHASE_LABELS, QrImage } from "@/components/shared";
 import catalog from "@/content/games.json";
-import { MAX_DURATION_SEC, MIN_DURATION_SEC, type PlayerSummary, type ServerMessage, type StageView } from "@/game/protocol";
+import budgetText from "@/content/roundBudget.json";
+import { roundBudget } from "@/game/roundBudget";
+import { COUNTDOWN_MS, MAX_DURATION_SEC, MIN_DURATION_SEC, type PlayerSummary, type ServerMessage, type StageView } from "@/game/protocol";
 import { loadAdmin } from "@/room/storage";
 import { secondsLeft, useNow, useRoom } from "@/room/useRoom";
 
@@ -93,7 +96,7 @@ function AdminBody({ code, stage, info, offset, send, connected, error }: { code
       {error && <p role="alert" className="rounded-lg bg-berry/20 p-3 text-sm">{error}</p>}
       {/* 탭을 옮겨도 입력 중인 설정이 지워지지 않게 화면에서만 숨깁니다. */}
       <div className={tab === "progress" ? "flex flex-col gap-4" : "hidden"}>
-        <Controls stage={stage} offset={offset} send={send} />
+        <Controls stage={stage} now={now} offset={offset} send={send} />
         <ScreenSwitch stage={stage} send={send} />
       </div>
       <div className={tab === "players" ? "" : "hidden"}>
@@ -259,12 +262,34 @@ function SetupForm({ stage, entryCode, send }: { stage: StageView; entryCode: st
   );
 }
 
-function Controls({ stage, offset, send }: { stage: StageView; offset: number; send: Send }) {
-  const now = useNow();
-  const def = gameById(stage.gameId);
-  const counts=new Map<string,number>();
-  for(const entry of stage.played)counts.set(entry.gameId,(counts.get(entry.gameId)??0)+1);
-  const available = games.filter(game => (stage.mode === "solo" || !isArena(game.kind)) && stage.gameIds.includes(game.id));
+function Controls({ stage, now, offset, send }: { stage: StageView; now: number; offset: number; send: Send }) {
+  const remainingMs = stage.expiresAt - (now + offset);
+  const counts = new Map<string, number>();
+  for (const { gameId } of stage.played) counts.set(gameId, (counts.get(gameId) ?? 0) + 1);
+  const available = games
+    .filter(game => (stage.mode === "solo" || !isArena(game.kind)) && stage.gameIds.includes(game.id))
+    .map(game => ({
+      ...game,
+      // 순간 포착은 서버에서 신호 대기와 응답 시간을 합쳐 고정한다.
+      durationSec: game.kind === "reflex" ? (REFLEX_MAX_DELAY_MS + REFLEX_NO_RESPONSE_MS) / 1000
+        : stage.durations[game.id] ?? game.durationSec,
+    }));
+  const pick = (gameId: string) => send({ t: "pick", gameId });
+  const def = available.find(game => game.id === stage.gameId) ?? gameById(stage.gameId);
+  const budget = def && roundBudget(remainingMs, COUNTDOWN_MS, [def]);
+  const tooLong = new Set(stage.phase === "select"
+    ? available.filter(game => !roundBudget(remainingMs, COUNTDOWN_MS, [game]).fits).map(game => game.id)
+    : []);
+
+  function start() {
+    if (!def) return;
+    // 대화 상자나 비활성 탭의 타이머가 지연돼도 클릭 시각으로 다시 계산한다.
+    const check = () => roundBudget(stage.expiresAt - (Date.now() + offset), COUNTDOWN_MS, [def]);
+    const current = check();
+    if (!current.canStart) return;
+    if (!current.fits && !window.confirm(budgetText.confirmBody)) return;
+    if (check().canStart) send({ t: "start" });
+  }
   return (
     <section className={panel}>
       {stage.phase === "lobby" && (
@@ -274,29 +299,44 @@ function Controls({ stage, offset, send }: { stage: StageView; offset: number; s
         </div>
       )}
       {stage.phase === "select" && (
-        <>
-          <div className="mb-3 flex items-center justify-between">
-            <h2 className="font-bold">게임 선택 ({stage.played.length}라운드 완료 · 같은 게임을 다시 해도 돼요)</h2>
-            <button className={quiet} disabled={stage.played.length === 0} onClick={() => send({ t: "finish" })}>최종 발표</button>
-          </div>
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
-            {available.map(game => {
-              const count = counts.get(game.id)??0;
-              return (
-                <button key={game.id} onClick={() => send({ t: "pick", gameId: game.id })} data-category={game.category} className="arcade-choice flex items-center gap-2 text-left text-sm">
-                  <GameArt game={game} compact />
-                  <span className="min-w-0"><span className="block font-bold">{game.name}</span><span className="text-xs text-mist">{stage.durations[game.id]??game.durationSec}초 · {categoryLabel(game.category)}{count > 0 && ` · ${count}회 진행`}</span></span>
-                </button>
-              );
-            })}
-          </div>
-        </>
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <h2 className="font-bold">게임 선택 ({stage.played.length}라운드 완료 · 같은 게임을 다시 해도 돼요)</h2>
+          <button className={quiet} disabled={stage.played.length === 0} onClick={() => send({ t: "finish" })}>최종 발표</button>
+        </div>
       )}
-      {stage.phase === "rules" && def && (
+      {tooLong.size > 0 && <p role="status" className="mb-3 rounded-xl border border-amber-400/50 bg-amber-950/30 p-3 text-sm text-amber-100">
+        {tooLong.size === available.length ? budgetText.noneFit : budgetText.recommend}
+      </p>}
+      <GamePrograms key={stage.code} stage={stage} available={available} counts={counts} onPick={pick}
+        remainingMs={remainingMs} tooLong={tooLong} />
+      {stage.phase === "select" && (
+        <div role="group" aria-label="전체 게임" className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
+          {available.map(game => {
+            const count = counts.get(game.id) ?? 0;
+            return (
+              <button key={game.id} onClick={() => pick(game.id)} data-category={game.category} className="arcade-choice flex items-center gap-2 text-left text-sm">
+                <GameArt game={game} compact />
+                <span className="min-w-0"><span className="block font-bold">{game.name}</span><span className="text-xs text-mist">{game.durationSec}초 · {categoryLabel(game.category)}{count > 0 && ` · ${count}회 진행`}</span>
+                  {tooLong.has(game.id) && <span className="block text-xs font-bold text-amber-200">{budgetText.tooLong}</span>}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+      {stage.phase === "rules" && def && budget && (
         <div className="flex flex-wrap items-center gap-3">
-          <p className="flex-1"><b>{def.name}</b> 룰을 안내하는 중이에요.</p>
+          <div className="min-w-48 flex-1">
+            <p><b>{def.name}</b> 룰을 안내하는 중이에요.</p>
+            <p className="text-sm text-mist">카운트다운 {COUNTDOWN_MS / 1000}초 + 경기 {def.durationSec}초 · 총 {budget.requiredMs / 1000}초</p>
+          </div>
           <button className={quiet} onClick={() => send({ t: "openSelect" })}>다른 게임</button>
-          <button className={button} onClick={() => send({ t: "start" })}>시작!</button>
+          <button className={button} disabled={!budget.canStart} onClick={start}>
+            {!budget.canStart ? budgetText.expired : budget.fits ? "시작!" : budgetText.confirmStart}
+          </button>
+          {(!budget.fits || budget.tight) && <p role="alert" className="w-full text-sm font-bold text-amber-200">
+            {budget.fits ? budgetText.tight : budgetText.roundWarning}
+          </p>}
         </div>
       )}
       {stage.phase === "countdown" && <p>곧 시작합니다… {secondsLeft(stage.phaseEndsAt, now, offset)}</p>}

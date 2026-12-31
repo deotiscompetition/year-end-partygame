@@ -40,9 +40,15 @@ test("연사 제한, 가장 가까운 상대만 적중, 처치점수와 재등�
   assert.equal(blasterFrame(s).players.find(p=>p.id==="p1").shieldMs,1500);
   aimBlaster(s,"p1",0,true);assert.equal(s.actors.p1.safeUntil,0);
 });
-test("혼자 입장하면 봇 등장, 50인 압축 프레임과 재접속 상태 복원",()=>{
+test("혼자 이동·사격 연습 후 50인 압축 프레임과 재접속 상태 복원",()=>{
   const s=match(1);
-  assert.equal(blasterFrame(s).players.length,2);
+  assert.deepEqual(blasterFrame(s).players.map(p=>p.id),["p0"]);
+  steerBlaster(s,"p0",1,0);
+  aimBlaster(s,"p0",0,true);
+  advanceBlaster(s,6500,{});
+  assert.ok(s.actors.p0.x>2 && s.actors.p0.shot>0);
+  assert.equal(s.actors.p0.hp,100);
+  assert.equal(s.actors.p0.kills,0);
   syncBlaster(s,roster);
   const frame=blasterFrame(s);
   assert.equal(frame.players.length,50);
@@ -71,13 +77,13 @@ test("중도 입장으로 32에서 84까지 확장해도 기존 벽·좌표 유�
     assert.deepEqual(s.walls.slice(0,before.walls.length),before.walls);
     assert.deepEqual(s.walls,newBlaster(123,n).walls);
     for(const w of s.walls.slice(before.walls.length))assert.ok(w.x>=before.size||w.y>=before.size);
-    for(const p of before.players)if(p.id!=="pulse-bot"){
+    for(const p of before.players){
       assert.deepEqual(blasterFrame(s).players.find(q=>q.id===p.id),p);
     }
   }
   assert.equal(s.size,84);
   assert.equal(s.walls.length,64);
-  assert.ok(!blasterFrame(s).players.some(p=>p.id==="pulse-bot"));
+  assert.equal(blasterFrame(s).players.length,30);
   syncBlaster(s,roster.slice(0,2));
   assert.equal(s.size,84);
   assert.deepEqual(s.walls,newBlaster(0,30).walls);

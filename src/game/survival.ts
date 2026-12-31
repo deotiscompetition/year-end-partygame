@@ -31,7 +31,6 @@ export type SurvivalState = {
   wall: { side: number; row: number; gap: number };
 };
 
-const BOT = "survival-bot";
 const STUN_MS = 1400;
 const INFECTION_BONUS = 3;
 const CONTACT = 0.85;
@@ -79,16 +78,13 @@ function place(state: SurvivalState, actor: Actor, occupied: Set<number>): void 
 }
 
 function seedInfection(state: SurvivalState, actors: Actor[]): void {
-  if (!actors.length || actors.some(actor => actor.infected)) return;
-  const bot = state.actors[BOT];
-  const first = bot ? (state.wave % 2 ? bot : actors.find(actor => actor !== bot)!) : actors[pick(state, actors.length)];
-  first.infected = true;
+  if (actors.length < 2 || actors.some(actor => actor.infected)) return;
+  actors[pick(state, actors.length)].infected = true;
 }
 
 export function syncSurvival(state: SurvivalState, online: { id: string; nickname: string }[]): void {
   const names = new Map(online.map(player => [player.id, player.nickname]));
-  if (names.size === 1) names.set(BOT, "연습 봇");
-  else delete state.actors[BOT];
+  delete state.actors["survival-bot"]; // 이전 경기 저장분 정리
   const occupied = new Set(state.danger);
   for (const actor of Object.values(state.actors)) {
     actor.online = names.has(actor.id);
@@ -112,7 +108,7 @@ export function syncSurvival(state: SurvivalState, online: { id: string; nicknam
 
 export function steerSurvival(state: SurvivalState, id: string, x: number, y: number): void {
   const actor = state.actors[id];
-  if (!actor?.online || id === BOT || !Number.isFinite(x) || !Number.isFinite(y) || Math.abs(x) > 1 || Math.abs(y) > 1) return;
+  if (!actor?.online || !Number.isFinite(x) || !Number.isFinite(y) || Math.abs(x) > 1 || Math.abs(y) > 1) return;
   const length = Math.max(1, Math.hypot(x, y));
   actor.dx = x / length;
   actor.dy = y / length;
@@ -191,7 +187,7 @@ function transition(state: SurvivalState, actors: Actor[]): void {
 
 /** 한 시점에 여러 좀비가 닿으면 가장 가까운 한 명만 득점합니다. */
 function spread(state: SurvivalState, actors: Actor[]): void {
-  if (state.nextAt !== null || !actors.length) return;
+  if (state.nextAt !== null || actors.length < 2) return;
   const sources = actors.filter(actor => actor.infected);
   for (const target of actors) {
     if (target.infected) continue;
@@ -212,48 +208,19 @@ function spread(state: SurvivalState, actors: Actor[]): void {
   if (actors.every(actor => actor.infected)) state.nextAt = state.time + 1200;
 }
 
-function guideBot(state: SurvivalState, bot: Actor, human: Actor): void {
-  const { size, wall } = state;
-  let dx = 0, dy = 0;
-  if (state.survival === "zombie") {
-    const direction = bot.infected ? 1 : -1;
-    dx = direction * (human.x - bot.x);
-    dy = direction * (human.y - bot.y);
-  } else if (state.survival === "wall") {
-    const pos = wall.side % 2 ? bot.y : bot.x;
-    const delta = Math.floor(pos / 5) * 5 + wall.gap + 0.5 - pos;
-    if (wall.side % 2) dy = delta;
-    else dx = delta;
-  } else {
-    const unsafe = new Set(state.warning.length ? state.warning : state.danger);
-    let best = Infinity;
-    for (let cell = 0; cell < size * size; cell++) {
-      if (unsafe.has(cell)) continue;
-      const x = cell % size - bot.x, y = Math.floor(cell / size) - bot.y;
-      const d = x * x + y * y;
-      if (d < best) { best = d; dx = x; dy = y; }
-    }
-  }
-  const length = Math.max(1, Math.hypot(dx, dy));
-  bot.dx = dx / length;
-  bot.dy = dy / length;
-}
-
 export function advanceSurvival(state: SurvivalState, until: number, runs: Record<string, Run>): void {
   if (!Number.isFinite(until) || until < state.time) return;
   const actors = active(state);
-  const bot = state.actors[BOT], human = bot && actors.find(actor => actor !== bot);
   const clamp = (value: number) => Math.min(state.size - 1, Math.max(0, value));
   let danger = new Set(state.danger);
   // 지연된 틱도 예고·발동·기절 경계에서 나눠 처리하고 실제 생존 밀리초만 적립합니다.
   while (state.time < until) {
     const next = Math.min(until, state.time + 50, state.nextAt ?? Infinity);
-    if (bot && human) guideBot(state, bot, human);
     for (const actor of actors) {
       const ms = next - Math.max(state.time, actor.stunUntil);
       if (ms <= 0) continue;
       if (!actor.infected) actor.safeMs += ms;
-      const speed = (actor.infected ? 5.2 : 4.3) * (actor === bot ? 0.86 : 1);
+      const speed = actor.infected ? 5.2 : 4.3;
       actor.x = clamp(actor.x + actor.dx * speed * ms / 1000);
       actor.y = clamp(actor.y + actor.dy * speed * ms / 1000);
     }
@@ -274,7 +241,7 @@ export function advanceSurvival(state: SurvivalState, until: number, runs: Recor
   }
   for (const actor of actors) {
     const run = runs[actor.id];
-    if (!run || actor.id === BOT) continue;
+    if (!run) continue;
     run.played = true;
     run.value = score(actor);
   }

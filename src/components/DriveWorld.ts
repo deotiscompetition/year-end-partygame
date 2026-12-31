@@ -8,6 +8,7 @@ import {createKart} from "./DriveKart";
 
 type Car=DriveFrame["players"][number];
 export type RaceView={car:Car;rivals:Car[];looks:TagLooks};
+export type RivalLabel=(name:string,position:T.Vector3,ownPlane?:T.Vector3)=>void;
 const laneWidth=3.65;
 const bend=(s:number)=>14*Math.sin(s*.023)+4*Math.sin(s*.046);
 const slope=(s:number)=>1.25*Math.sin(s*.04);
@@ -140,10 +141,11 @@ export function mountDriveWorld(canvas:HTMLCanvasElement,seed:number,weather:Rac
     scene.add(zone);
     return {cone,boost,coin,crate,zone};
   });
-  type Vehicle={kart:ReturnType<typeof createKart>;shade:T.Mesh;lane:number;distance:number;steer:number;slide:number;look:TagLooks[string];main:boolean;name:HTMLSpanElement};
+  type Vehicle={kart:ReturnType<typeof createKart>;shade:T.Mesh;lane:number;distance:number;steer:number;slide:number;look:TagLooks[string];main:boolean;seen:number};
   const cars=new Map<string,Vehicle>();
+  let frame=0;
   function remove(v:Vehicle){
-    scene.remove(v.kart.root,v.shade);v.kart.dispose();v.name.remove();
+    scene.remove(v.kart.root,v.shade);v.kart.dispose();
   }
   let index=0;
   function block(s:number,x:number,y:number,w:number,h:number,length:number,hex:number){
@@ -154,7 +156,7 @@ export function mountDriveWorld(canvas:HTMLCanvasElement,seed:number,weather:Rac
   let sample:Car|undefined,received=0;
   let d=0,owner="",follow=0,boost=0,last=0;
   const projected=new T.Vector3();
-  function draw({car,looks,rivals}:RaceView,now:number,w:number,h:number,reduced:boolean,finishGap:number){
+  function draw({car,looks,rivals}:RaceView,now:number,w:number,h:number,reduced:boolean,finishGap:number,label?:RivalLabel){
     const dt=Math.min(100,now-last);last=now;
     const smooth=1-Math.exp(-dt/65);
     if(owner!==car.id){d=car.distance;follow=car.x;owner=car.id;}
@@ -224,19 +226,17 @@ export function mountDriveWorld(canvas:HTMLCanvasElement,seed:number,weather:Rac
       item.coin.position.y=1.32+(reduced?0:Math.sin(now*.004)*.16);
       item.coin.rotation.y=reduced?0:Math.sin(now*.003)*.54;
     }
-    const visible=[car,...rivals];
-    for(const [id,v] of cars)if(!visible.some(p=>p.id===id)){remove(v);cars.delete(id);}
-    for(const p of visible){
+    frame++;
+    for(let i=-1;i<rivals.length;i++){
+      const p=i<0?car:rivals[i];
       const main=p===car,look=looks[p.id];
       let v=cars.get(p.id);
       if(!v||v.main!==main||v.look?.avatar!==look?.avatar||v.look?.avatarBase!==look?.avatarBase){
         if(v)remove(v);
-        const name=document.createElement("span");name.textContent=p.name;
-        name.style.cssText="position:absolute;transform:translate(-50%,-100%);background:#0a1d43da;color:white;padding:2px 6px;border-radius:9px;white-space:nowrap;font-size:12px;pointer-events:none";
-        if(!main)canvas.parentElement?.append(name);
-        v={kart:createKart(look,main),shade:shadow(3.55,4.4),distance:p.distance,lane:p.x,steer:0,slide:0,look,main,name};
+        v={kart:createKart(look,main),shade:shadow(3.55,4.4),distance:p.distance,lane:p.x,steer:0,slide:0,look,main,seen:frame};
         cars.set(p.id,v);scene.add(v.kart.root,v.shade);
       }
+      v.seen=frame;
       const turn=T.MathUtils.clamp((p.x-v.lane)*2.6,-1,1);
       v.steer+=(turn-v.steer)*(1-Math.exp(-dt/82));
       v.slide+=(p.drift-v.slide)*(1-Math.exp(-dt/105));
@@ -248,12 +248,12 @@ export function mountDriveWorld(canvas:HTMLCanvasElement,seed:number,weather:Rac
       if(main){shield.visible=p.shieldMs>0;shield.position.copy(root.position);shield.position.y+=.9;}
       v.kart.update(v.distance,p.speed,steer,reduced?0:now*.001);
       locate(v.shade,d,v.distance,v.lane*laneWidth-.12,.055);
-      if(!main){
+      if(!main&&v.distance-d<=48){
         projected.copy(root.position);projected.y+=2.8;projected.project(camera);
-        v.name.hidden=projected.z>1||projected.z<0||v.distance-d>48;
-        v.name.style.left=(projected.x+1)*50+"%";v.name.style.top=(1-projected.y)*50+"%";
+        label?.(p.name,projected);
       }
     }
+    for(const [id,v] of cars)if(v.seen!==frame){remove(v);cars.delete(id);}
     finish.root.visible=finishGap<=120;
     if(finish.root.visible){
       locate(finish.root,d,d+finishGap,0);

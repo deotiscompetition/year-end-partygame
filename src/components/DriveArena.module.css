@@ -72,7 +72,7 @@
   .track[data-flight=false]{background-image:url("/drive-coast.webp")}
   .track[data-flight=false] .controls{max-width:1050px;gap:1.2%;pointer-events:none}
   .track[data-flight=false] .controls button{flex:none;width:clamp(52px,10vw,108px);height:clamp(48px,15dvh,88px);pointer-events:auto}
-  .track[data-flight=false] .controls button:nth-child(2){margin-right:auto}
+  .track[data-flight=false] .controls button:nth-child(2){margin-right:auto;width:clamp(68px,12vw,108px);font-size:clamp(13px,2.15vw,17px);white-space:nowrap}
   .track[data-flight=false] .status{top:19%;bottom:auto}
 }
 
@@ -83,6 +83,8 @@
 
 @media(orientation:landscape){
   .track[data-flight] .status{left:3%;transform:none;top:max(52px,18%);bottom:auto;font-size:clamp(11px,1.9dvh,16px)}
+  .track[data-flight] .hint{left:50%;top:max(48px,9%);transform:translateX(-50%);font-size:clamp(11px,2dvh,15px)}
+  .track[data-flight] .hud>span:nth-child(2){position:absolute;left:0;top:calc(100% + 3px);font-size:12px}
 }
 
 .track[data-flight=false][data-weather=rain]{background-image:url("/drive-rain.webp");background-size:cover}

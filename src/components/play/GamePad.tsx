@@ -26,7 +26,7 @@ type Props = Appearance & {
   send: (message: ClientMessage) => boolean;
 };
 
-type Pending = { at: number; input: GameInput };
+type Pending = { at: number; input: Exclude<GameInput, {type:"field"}> };
 const MAX_BATCH = 40;
 
 /** 입력은 화면에 바로 반영하고, 서버에는 묶어서 보냅니다. 규칙 함수가 같아 양쪽 결과가 일치합니다. */
@@ -51,6 +51,7 @@ export function GamePad({ avatar, avatarBase, def, seed, startedAt, initialRun, 
   }, [flush]);
 
   const act = useCallback((input: GameInput) => {
+    if (input.type === "field") return runRef.current;
     const at = Date.now() + offset;
     const next = applyInput(def, runRef.current, input, seed, at, startedAt);
     if (next === runRef.current) return runRef.current;
@@ -78,7 +79,7 @@ export function GamePad({ avatar, avatarBase, def, seed, startedAt, initialRun, 
             지금 {liveRank.rank}등<span className="text-sm font-normal text-mist"> / {liveRank.ranked}명</span>
           </span>
         )}
-        <span className="rounded-full bg-gold px-3 text-lg font-black tabular-nums text-night">{timeLeft}</span>
+        <span className="rounded-full bg-gold px-3 text-lg font-black tabular-nums text-night">{timeLeft}초</span>
       </div>
       {def.id !== "mole" && <PlayerStage def={def} run={run} avatar={avatar} avatarBase={avatarBase} input={lastInput} done={done} />}
       <div className="relative min-h-0 flex-1 [container-type:size]">

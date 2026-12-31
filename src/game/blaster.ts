@@ -18,7 +18,7 @@ export type BlasterFrame={
 export type BlasterState={
   time:number;startedAt:number;size:number;walls:Wall[];actors:Record<string,Actor>;beams:(Beam & {until:number})[];
 };
-const radius=.55, bot="pulse-bot";
+const radius=.55;
 const scanPeriod=10000,scanDuration=2000;
 const clamp=(n:number,min:number,max:number)=>Math.max(min,Math.min(max,n));
 
@@ -119,12 +119,12 @@ function spawn(s:BlasterState,a:Actor){
 export function syncBlaster(s:BlasterState,online:{id:string;nickname:string}[]){
   s.startedAt??=s.time;
   expand(s,online.length);
-  const roster=online.length===1?[...online,{id:bot,nickname:"훈련 봇"}]:online;
-  const ids=new Set(roster.map(p=>p.id));
+  delete s.actors["pulse-bot"]; // 이전 경기 저장분 정리
+  const ids=new Set(online.map(p=>p.id));
   for(const a of Object.values(s.actors)){
     if(!ids.has(a.id)){a.online=false;a.fireUntil=a.moveUntil=0;}
   }
-  for(const {id,nickname} of roster){
+  for(const {id,nickname} of online){
     let a=s.actors[id];
     if(!a){
       a=s.actors[id]={id,name:nickname,online:true,x:0,y:0,hp:0,angle:0,kills:0,deaths:0,
@@ -160,7 +160,7 @@ function trace(s:BlasterState,a:Actor,u:number,v:number){
 }
 function shoot(s:BlasterState,a:Actor,actors:Actor[]){
   if(s.time<a.nextShot||!a.hp)return;
-  a.safeUntil=0;a.nextShot=s.time+(a.id===bot?650:200);a.shot++;
+  a.safeUntil=0;a.nextShot=s.time+200;a.shot++;
   const u=Math.cos(a.angle)||1e-10,v=Math.sin(a.angle)||1e-10;
   let end=trace(s,a,u,v),target:Actor|undefined;
   for(const b of actors){
@@ -190,16 +190,6 @@ export function advanceBlaster(s:BlasterState,until:number,runs:Record<string,Ru
     const dt=end-s.time;
     for(const a of actors){
       if(!a.hp)continue;
-      if(a.id===bot){
-        const p=actors.find(b=>b!==a&&b.hp);
-        if(p){
-          a.angle=Math.atan2(p.y-a.y,p.x-a.x);
-          const blocked=trace(s,a,Math.cos(a.angle)||1e-10,Math.sin(a.angle)||1e-10)<Math.hypot(p.x-a.x,p.y-a.y);
-          const heading=a.angle+(blocked?1.24:Math.sin(s.time*.001)*.9);
-          steerBlaster(s,a.id,Math.cos(heading)*.55,Math.sin(heading)*.55);
-          if(!blocked)a.fireUntil=s.time+dt;
-        }
-      }
       const step=6.8*Math.max(0,Math.min(dt,a.moveUntil-s.time))*.001;
       if(step){
         const x=clamp(a.x+a.dx*step,radius,s.size-radius),y=clamp(a.y+a.dy*step,radius,s.size-radius);

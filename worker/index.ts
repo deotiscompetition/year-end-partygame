@@ -36,7 +36,7 @@ async function samePassword(a: string, b: string): Promise<boolean> {
   return left.every((byte, i) => byte === right[i]);
 }
 
-type AdminBody = { paymentConfirmed?: unknown; free?: unknown; password?: unknown; ticketCode?: unknown; title?: unknown; mode?: unknown };
+type AdminBody = { paymentConfirmed?: unknown; free?: unknown; password?: unknown; ticketCode?: unknown; title?: unknown; mode?: unknown; creationKey?: unknown };
 
 /** 관리자 요청 확인. 통과하면 본문을, 아니면 오류 응답을 돌려줍니다. */
 async function authorize(request: Request, env: Env): Promise<AdminBody | Response> {
@@ -92,12 +92,25 @@ const worker = {
       return json({ ok: revoked }, revoked ? 200 : 409);
     }
 
-    if (url.pathname === "/api/rooms" && request.method === "POST") {
+    const recovering = url.pathname === "/api/rooms/recover";
+    if ((url.pathname === "/api/rooms" || recovering) && request.method === "POST") {
       const ip = request.headers.get("CF-Connecting-IP") ?? "local";
       const { success } = await env.ADMIN_LIMIT.limit({ key: ip });
       if (!success) return json({ error: "RATE_LIMITED" }, 429);
       const auth = await request.json<AdminBody>().catch(() => null);
       if (!auth) return json({ error: "BAD_MESSAGE" }, 400);
+      // 개설 응답이 유실된 경우에만 개설 브라우저가 가진 일회성 난수로 복구한다.
+      const creationKey = auth.creationKey;
+      if ((recovering || creationKey !== undefined) &&
+          (typeof creationKey !== "string" || !/^[a-f0-9]{64}$/.test(creationKey))) {
+        return json({ error: "BAD_MESSAGE" }, 400);
+      }
+      const recoveryHash = creationKey ? await hashPass("create:" + creationKey) : null;
+      if (recovering && recoveryHash) {
+        const registry = env.REGISTRY.get(env.REGISTRY.idFromName("main"));
+        const room = await registry.recoverCreatedRoom(recoveryHash);
+        return room ? json(room) : json({ error: "ROOM_NOT_FOUND" }, 404);
+      }
       const superAdmin = Boolean(env.ADMIN_PASSWORD && typeof auth.password === "string" && await samePassword(auth.password, env.ADMIN_PASSWORD));
       const ticketCode = typeof auth.ticketCode === "string" ? auth.ticketCode.toUpperCase().replace(/[^A-Z2-9]/g, "") : "";
       const free = auth.free === true && auth.ticketCode === undefined && auth.password === undefined;
@@ -133,7 +146,9 @@ const worker = {
           return json({ error: "DAILY_LIMIT" }, 429);
         let response: Response;
         try {
-          response = await stub.fetch(`https://room/init?${query}`, { method: "POST" });
+          response = await stub.fetch(`https://room/init?${query}`, {
+            method: "POST", headers: recoveryHash ? { "X-Creation-Hash": recoveryHash } : {},
+          });
         } catch {
           if (dailyHash) await registry.releaseDailyRoom(dailyHash, code);
           if (passHash) await registry.releasePass(passHash, code);

@@ -5,7 +5,7 @@ import * as T from "three";
 import {flightRow,GAP} from "@/game/drive";
 import {createCanyon,canyonX,riverY} from "./FlightCanyon";
 import {createPlane} from "./DriveKart";
-import type {RaceView} from "./DriveWorld";
+import type {RaceView,RivalLabel} from "./DriveWorld";
 
 export function mountFlightWorld(canvas:HTMLCanvasElement,seed:number,weather:RaceWeather){
   const context=canvas.getContext("webgl2",{alpha:true,antialias:true});
@@ -84,13 +84,15 @@ export function mountFlightWorld(canvas:HTMLCanvasElement,seed:number,weather:Ra
   });
   const bubble=new T.Mesh(new T.SphereGeometry(2.75,24,14),new T.MeshBasicMaterial({color:0x69ffff,transparent:true,opacity:.28,depthWrite:false}));
   scene.add(bubble);
-  type Pilot={plane:ReturnType<typeof createPlane>;x:number;y:number;d:number;main:boolean;bank:number;pitch:number};
+  type Pilot={plane:ReturnType<typeof createPlane>;x:number;y:number;d:number;main:boolean;bank:number;pitch:number;seen:number;look:RaceView["looks"][string]};
   const pilots=new Map<string,Pilot>();
+  const labelPosition=new T.Vector3();
+  let frame=0;
   let d=0,last=0,owner="",cx=0,cy=0,roll=0,zoom=0,stampTime=0;
   let sample:RaceView["car"]|undefined;
   const clamp=T.MathUtils.clamp;
   const resolution=raceResolution();
-  function draw({car,rivals,looks}:RaceView,now:number,w:number,h:number,reduced:boolean,finishGap:number){
+  function draw({car,rivals,looks}:RaceView,now:number,w:number,h:number,reduced:boolean,finishGap:number,label?:RivalLabel){
     const dt=Math.min(100,now-last),blend=1-Math.exp(-dt/62);
     last=now;
     if(sample!==car){sample=car;stampTime=now;}
@@ -141,16 +143,17 @@ export function mountFlightWorld(canvas:HTMLCanvasElement,seed:number,weather:Ra
       mine.rotation.z=reduced?0:.18*Math.sin(now*.004);
     });
     course.instanceMatrix.needsUpdate=true;course.instanceColor!.needsUpdate=true;
-    const visible=[car,...rivals];
-    for(const [id,p] of pilots)if(!visible.some(v=>v.id===id)){p.plane.dispose();pilots.delete(id);}
-    for(const p of visible){
-      const main=p===car;
+    frame++;
+    for(let i=-1;i<rivals.length;i++){
+      const p=i<0?car:rivals[i];
+      const main=p===car,look=looks[p.id];
       let v=pilots.get(p.id);
-      if(!v||v.main!==main){
+      if(!v||v.main!==main||v.look?.avatar!==look?.avatar||v.look?.avatarBase!==look?.avatarBase){
         v?.plane.dispose();
-        v={plane:createPlane(looks[p.id],main),main,bank:0,pitch:0,x:p.x,y:p.altitude,d:p.distance};
+        v={plane:createPlane(look,main),main,bank:0,pitch:0,x:p.x,y:p.altitude,d:p.distance,seen:frame,look};
         scene.add(v.plane.root);pilots.set(p.id,v);
       }
+      v.seen=frame;
       const sx="vx" in p?Number(p.vx)||0:0,sy="vy" in p?Number(p.vy)||0:0;
       const aheadD=p.distance+p.speed*lead;
       const curve=(canyonX(v.d+10)+canyonX(v.d-10)-2*canyonX(v.d))*.25;
@@ -171,8 +174,12 @@ export function mountFlightWorld(canvas:HTMLCanvasElement,seed:number,weather:Ra
         shadow.rotation.y=plane.rotation.y;
         bubble.visible=p.shieldMs>0;bubble.position.copy(plane.position);
         projected.copy(plane.position).project(camera);
+      }else if(v.d-d<=48){
+        labelPosition.copy(plane.position);labelPosition.y+=1.88;
+        label?.(p.name,labelPosition.project(camera),projected);
       }
     }
+    for(const [id,v] of pilots)if(v.seen!==frame){v.plane.dispose();pilots.delete(id);}
     finish.root.visible=finishGap<=120;
     if(finish.root.visible){
       finish.root.position.set(ahead(d+finishGap),0,-finishGap);

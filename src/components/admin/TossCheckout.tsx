@@ -2,14 +2,16 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Check, Copy, CreditCard, LoaderCircle } from "lucide-react";
+import { canSaveProgress } from "@/room/storage";
 
 const PRICE = 1000;
 const ATTEMPT = "dayPassAttempt";
 type Order = { orderId: string; amount: number };
 type Approval = Order & { paymentKey: string };
 type Ticket = { code: string; expiresAt: number };
+type Config = { clientKey: string | null; amount: number; hasOrder: boolean };
 type View =
-  | { phase: "busy" | "retry" | "unavailable"; message: string }
+  | { phase: "busy" | "retry" | "unavailable" | "uncertain"; message: string }
   | { phase: "ready"; clientKey: string; message: string }
   | { phase: "issued"; ticket: Ticket };
 
@@ -69,13 +71,14 @@ async function api<T>(path: "config" | "order" | "confirm" | "recent", body?: ob
 }
 
 // 주문 정보와 코드는 저장하지 않는다. 복구 권한은 서버가 HttpOnly 쿠키로 확인한다.
-function attempted(mark?: boolean) {
+function attempted(mark?: boolean | "confirming") {
   try {
+    if (mark === "confirming") sessionStorage.setItem(ATTEMPT, "confirming");
     if (mark === true) sessionStorage.setItem(ATTEMPT, "1");
     if (mark === false) sessionStorage.removeItem(ATTEMPT);
-    return sessionStorage.getItem(ATTEMPT) === "1";
+    return sessionStorage.getItem(ATTEMPT);
   } catch {
-    return true;
+    return "1";
   }
 }
 
@@ -105,7 +108,7 @@ function readRedirect(): { approval?: Approval; message?: string } {
   return { approval: { orderId, paymentKey, amount: Number(amount) } };
 }
 
-export function TossCheckout({ onIssued }: { onIssued: (code: string) => void }) {
+export function TossCheckout({ onIssued, disabled }: { onIssued: (code: string) => void; disabled: boolean }) {
   const [view, setView] = useState<View>({ phase: "busy", message: "결제 정보 확인 중…" });
   const [copy, setCopy] = useState("");
   const container = useRef<HTMLDivElement>(null);
@@ -115,17 +118,19 @@ export function TossCheckout({ onIssued }: { onIssued: (code: string) => void })
   const issue = useRef(onIssued);
   useLayoutEffect(() => { issue.current = onIssued; }, [onIssued]);
 
-  const check = useCallback(async (message = "") => {
+  const check = useCallback(async (message = "", manual = false) => {
     if (locked.current) return;
     locked.current = true;
     const approval = pending.current;
     setView({ phase: "busy", message: approval ? "결제 승인 확인 중…" : "결제 정보 확인 중…" });
     try {
-      if (approval || attempted()) {
+      // 승인 리다이렉트는 설정 조회가 실패해도 즉시 처리한다.
+      let config = approval ? null : await api<Config>("config");
+      if (approval || manual || config?.hasOrder || attempted()) {
         let ticket: Ticket | { code: null };
         try {
           if (approval) {
-            attempted(true);
+            attempted("confirming");
             ticket = await api<Ticket>("confirm", approval);
           } else {
             ticket = await api<Ticket | { code: null }>("recent");
@@ -136,20 +141,22 @@ export function TossCheckout({ onIssued }: { onIssued: (code: string) => void })
               : "이 주문으로 발급 가능한 이용권을 찾지 못했어요. 결제 내역이 있다면 다시 결제하지 말고 문의해 주세요.";
             ticket = { code: null };
             pending.current = undefined;
-          } else if (approval) {
-            // 승인 응답이 유실됐을 때 새 주문을 만들기 전에 기존 발급 여부를 조회한다.
-            ticket = await api<Ticket | { code: null }>("recent");
-          } else throw error;
+            attempted(false);
+          } else throw error; // 다른 탭의 최근 주문으로 대체하지 않고 같은 승인 요청만 재시도한다.
         }
         if (!mounted.current) return;
         if (ticket.code === null) {
-          // 새로고침 복구에 발급 내역이 없으면 구매를 허용한다.
-          // 승인 직후 결과가 불확실할 때만 같은 주문의 재확인을 유지한다.
           if (pending.current) throw new Error();
+          if (attempted() === "confirming") {
+            setView({ phase:"uncertain", message:"직전 결제의 승인 여부가 아직 확인되지 않았어요. 카드 내역에 결제가 보이면 다시 결제하지 말고 문의해 주세요." });
+            return;
+          }
+          if (manual && !message) message = "이 브라우저의 마지막 주문에서 미사용 이용권을 찾지 못했어요. 결제 내역이 있다면 문의해 주세요.";
         } else {
           if (typeof ticket.code !== "string" || !ticket.code.trim() || !Number.isFinite(ticket.expiresAt)) throw new Error();
           pending.current = undefined;
           if (ticket.expiresAt > Date.now()) {
+            attempted(false);
             setView({ phase: "issued", ticket });
             issue.current(ticket.code);
             return;
@@ -158,15 +165,15 @@ export function TossCheckout({ onIssued }: { onIssued: (code: string) => void })
         }
         attempted(false);
       }
-      const config = await api<{ clientKey: string | null; amount: number }>("config");
+      config ??= await api<Config>("config");
       if (!mounted.current) return;
       if (!config.clientKey || config.amount !== PRICE) {
-        setView({ phase: "unavailable", message: (message ? message + " " : "") + "현재 온라인 결제를 이용할 수 없어요. 이미 받은 이용권 코드는 아래에 입력해 주세요." });
+        setView({ phase: "unavailable", message: (message ? message + " " : "") + "현재 새 카드 결제는 중단됐어요. 발급받은 코드를 입력할 수 있어요. 카드로 구매한 코드는 방을 만들 때 결제 내역 확인이 필요해요." });
       } else {
         setView({ phase: "ready", clientKey: config.clientKey, message });
       }
     } catch {
-      setView({ phase: "retry", message: approval || attempted()
+      setView({ phase: "retry", message: approval || manual || attempted()
         ? "발급 여부를 확인하지 못했어요. 다시 결제하지 말고 기존 결제 결과를 확인해 주세요."
         : "결제 정보를 불러오지 못했어요. 연결 상태를 확인해 주세요." });
     } finally {
@@ -199,7 +206,11 @@ export function TossCheckout({ onIssued }: { onIssued: (code: string) => void })
   }, [check]);
 
   async function pay() {
-    if (view.phase !== "ready" || locked.current) return;
+    if (view.phase !== "ready" || locked.current || disabled) return;
+    if (!canSaveProgress()) {
+      setView({ ...view, message: "결제 전에 브라우저의 사이트 데이터 저장을 허용해 주세요. 진행 권한을 저장할 수 없어요." });
+      return;
+    }
     locked.current = true;
     setView({ phase: "busy", message: "토스페이먼츠 결제창 여는 중…" });
     try {
@@ -257,9 +268,14 @@ export function TossCheckout({ onIssued }: { onIssued: (code: string) => void })
         </p>}
         {view.phase === "ready" && <>
           <p className="text-mist">결제 승인 시점부터 24시간 · 방 1개</p>
-          <button type="button" className={button} onClick={pay}><CreditCard size={18} />1,000원 카드 결제</button>
+          <button type="button" className={button + " disabled:opacity-50"} disabled={disabled} onClick={pay}><CreditCard size={18} />1,000원 카드 결제</button>
         </>}
-        {view.phase === "retry" && <button type="button" className={button} onClick={() => check()}>다시 확인하기</button>}
+        {(view.phase === "retry" || view.phase === "uncertain") && <button type="button" className={button} onClick={() => check()}>다시 확인하기</button>}
+        {view.phase === "uncertain" && <button type="button" className="min-h-11 text-mist underline" onClick={() => {
+          attempted(false);
+          void check();
+        }}>카드 승인 내역이 없음을 확인했어요</button>}
+        {(view.phase === "ready" || view.phase === "unavailable") && <button type="button" className="min-h-11 font-bold text-cyan-200 underline underline-offset-4" onClick={() => check("", true)}>최근 결제 이용권 찾기</button>}
       </>}
     </div>
   );

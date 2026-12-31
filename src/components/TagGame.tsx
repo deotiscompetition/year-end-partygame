@@ -27,9 +27,13 @@ const Drive = dynamic(() => import("./DriveArena").then(m => m.DriveArena), { ss
 
 const Relay = dynamic(() => import("./RelayArena").then(m => m.RelayArena), { ssr: false });
 const Trail = dynamic(() => import("./TrailArena").then(m => m.TrailArena), { ssr: false });
+const Field = dynamic(() => import("./FieldGame").then(m => m.FieldGame), {
+  ssr: false, loading: () => <p role="status" className="p-5">3D 경기장 준비 중…</p>,
+});
 
 export function TagView({ frame, looks, offset, end }: Pick<GameProps, "frame" | "looks" | "offset" | "end">) {
   if (!frame) return null;
+  if ("field" in frame) return <Field frame={frame} looks={looks} />;
   if ("blaster" in frame) return <Blaster frame={frame} looks={looks}/>;
   if ("relay" in frame) return <Relay frame={frame} looks={looks} offset={offset} end={end} />;
   if ("trail" in frame) return <Trail frame={frame} looks={looks} offset={offset} end={end} />;
@@ -39,7 +43,7 @@ export function TagView({ frame, looks, offset, end }: Pick<GameProps, "frame" |
   return <TagCourt frame={frame} looks={looks} />;
 }
 
-export function TagGame({ looks, frame, playerId, send, end, offset }: GameProps) {
+export function TagGame({ looks, frame, playerId, send, end, offset, startedAt, teamName }: GameProps) {
   const now = useNow();
   const aim=useCallback((angle:number,fire:boolean)=>send({t:"blasterAim",angle,fire}),[send]);
   const fly = useCallback((x:number,y:number)=>send({t:"flightStick",x,y}),[send]);
@@ -47,20 +51,24 @@ export function TagGame({ looks, frame, playerId, send, end, offset }: GameProps
   const drop = useCallback(() => send({ t: "waterDrop" }), [send]);
   const block = useCallback((active: boolean) => send({ t: "waterBlock", active }), [send]);
   if (!frame) return <p className="p-5 text-center">경기장 연결 중…</p>;
+  if ("field" in frame) return <Field frame={frame} looks={looks} playerId={playerId} send={send}
+    startedAt={startedAt} teamName={teamName} left={secondsLeft(end, now, offset)} />;
   if ("blaster" in frame) return <div className="relative h-full">
     <Blaster frame={frame} looks={looks} playerId={playerId} onMove={move} onAim={aim}/>
     <span className="pointer-events-none absolute top-2 left-1/2 z-20 -translate-x-1/2 rounded-full bg-slate-950/80 px-3 py-1 text-sm font-bold text-white">{secondsLeft(end,now,offset)}초</span>
   </div>;
   if ("relay" in frame) return <Relay frame={frame} looks={looks} offset={offset} playerId={playerId} end={end} send={send} />;
   if ("trail" in frame) return <Trail frame={frame} looks={looks} offset={offset} playerId={playerId} end={end} send={send} />;
-  if ("size" in frame || "road" in frame) return <div className="flex h-full flex-col">
-    <div className="flex justify-between px-4 py-2 font-bold"><span>{"survival" in frame ? ({wall:"밀려오는 벽",lava:"바닥이 용암",zombie:"좀비 감염"})[frame.survival] : "size" in frame ? "물풍선 배틀" : frame.flight ? "스카이 윙스" : "코스타 드라이브"}</span><span className="text-gold">{secondsLeft(end, now, offset)}초</span></div>
+  if ("size" in frame || "road" in frame) return <div className="relative flex h-full flex-col">
+    <div className={"road" in frame ? "pointer-events-none flex justify-between px-4 py-2 font-bold landscape:absolute landscape:left-1/2 landscape:top-2 landscape:z-[130] landscape:-translate-x-1/2 landscape:rounded-full landscape:bg-slate-950/85 landscape:px-3 landscape:py-1 landscape:text-sm landscape:[&>span:first-child]:hidden" : "flex justify-between px-4 py-2 font-bold"}><span>{"survival" in frame ? ({wall:"밀려오는 벽",lava:"바닥이 용암",zombie:"좀비 감염"})[frame.survival] : "size" in frame ? "물풍선 배틀" : frame.flight ? "스카이 윙스" : "코스타 드라이브"}</span><span className="text-gold">{secondsLeft(end, now, offset)}초</span></div>
     <div className="min-h-0 flex-1">{"survival" in frame ? <Survival frame={frame} looks={looks} playerId={playerId} onMove={move} /> : "size" in frame ? <Water frame={frame} looks={looks} playerId={playerId} onMove={move} onDrop={drop} onBlock={block} /> : <Drive frame={frame} looks={looks} end={end} offset={offset} playerId={playerId} onMove={frame.flight?fly:move} onAction={action=>send({t:"driveAction",action})} />}</div>
   </div>;
   return <Chase {...{frame, looks, playerId, send, end, offset}} />;
 }
 
 type GameProps = {
+  startedAt?: number | null;
+  teamName?: string;
   looks: ReturnType<typeof useRoom>["tagLooks"];
   frame: ReturnType<typeof useRoom>["tag"];
   playerId: string;
@@ -112,7 +120,7 @@ function Chase({frame, looks, playerId, send, end, offset}: Omit<GameProps, "fra
       </div>}
       <div className="flex items-center justify-between gap-2 px-4 py-2 font-bold tabular-nums">
         <span className={me?.it ? "text-berry" : "text-cyan-200"}>
-          {!me ? "연결 중…" : frozen ? `⚡ 감전 ${(Math.ceil(me.freezeMs/100)/10).toFixed(1)}초` : me.it ? "내가 술래! 잡으세요" : "술래를 피하세요"}
+          {!me ? "연결 중…" : frame.players.length === 1 ? "혼자 연습 중" : frozen ? `⚡ 감전 ${(Math.ceil(me.freezeMs/100)/10).toFixed(1)}초` : me.it ? "내가 술래! 잡으세요" : "술래를 피하세요"}
         </span>
         <span>도망 {(me?.score ?? 0).toFixed(1)}초</span>
         <span className="text-gold">{secondsLeft(end, now, offset)}초</span>

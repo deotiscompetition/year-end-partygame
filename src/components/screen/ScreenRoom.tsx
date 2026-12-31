@@ -1,5 +1,5 @@
 "use client";
-import { isArena } from "@/game/engine";
+import { isArena, isFieldGame } from "@/game/engine";
 
 import { Crown, Volume2, VolumeX } from "lucide-react";
 import { useSearchParams } from "next/navigation";
@@ -309,7 +309,7 @@ function Playing({ stage, offset, players, scores, tag, looks }: {
           ))}
         </ul>
       )}
-      {isArena(def.kind) ? <div className="min-h-0 flex-1"><TagView looks={looks} frame={tag} offset={offset} end={stage.phaseEndsAt} /></div> :
+      {isFieldGame(def.id) || isArena(def.kind) ? <div className="min-h-0 flex-1"><TagView looks={looks} frame={tag} offset={offset} end={stage.phaseEndsAt} /></div> :
         <CharacterPlaza players={players} teams={stage.teams} scores={scores} playing />}
     </div>
   );
