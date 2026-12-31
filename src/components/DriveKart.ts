@@ -127,6 +127,19 @@ function makeKit(main: boolean) {
 }
 
 const kits = new Map<boolean, ReturnType<typeof makeKit>>();
+function retainKit(main: boolean) {
+  const kit = kits.get(main) ?? makeKit(main);
+  kits.set(main, kit);
+  kit.users++;
+  return kit;
+}
+
+function releaseKit(main: boolean, kit: ReturnType<typeof makeKit>) {
+  if (--kit.users) return;
+  kits.delete(main);
+  for (const geometry of [kit.body, kit.lights, kit.wheel, kit.fire]) geometry.dispose();
+}
+
 const star = new THREE.Shape(Array.from({ length: 10 }, (_, i) => {
   const r = i % 2 ? 0.24 : 0.5;
   return new THREE.Vector2(r * Math.sin(i * PI / 5), r * Math.cos(i * PI / 5));
@@ -204,9 +217,8 @@ function createDriver(look: Look | undefined, material: THREE.Material) {
 
 export function createKart(look: Look | undefined, main: boolean) {
   const root = new THREE.Group();
-  const kit = kits.get(main) ?? makeKit(main);
-  kits.set(main, kit);
-  kit.users++;
+  const kit = retainKit(main);
+  let alternate: typeof kit | undefined;
   const enamel = new THREE.MeshPhongMaterial({ vertexColors: true, shininess: 58, specular: 0x686477 });
   const matte = new THREE.MeshPhongMaterial({ vertexColors: true, shininess: 18, specular: 0x302b38 });
   const led = new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false });
@@ -226,19 +238,33 @@ export function createKart(look: Look | undefined, main: boolean) {
   const wheel = new THREE.Object3D();
   root.add(chassis, wheels);
 
-  function update(distance: number, speed: number, steer: number, timeSeconds: number) {
+  // 선두 교체 때 운전자와 바퀴 인스턴스를 유지하고 공유 도색만 바꾼다.
+  function setMain(primary: boolean) {
+    const next = primary === main ? kit : (alternate ??= retainKit(!main));
+    chassis.geometry = next.body;
+    lamps.geometry = next.lights;
+    flame.geometry = next.fire;
+    wheels.geometry = next.wheel;
+  }
+
+  function update(distance: number, speed: number, steer: number, timeSeconds: number, slide = 0, impulse = 0) {
     const turn = THREE.MathUtils.clamp(steer, -1, 1);
     const pace = THREE.MathUtils.clamp(speed / 25, 0, 1);
-    const bounce = timeSeconds ? Math.sin(distance * 3.1) * pace * 0.012 : 0;
-    chassis.position.y = bounce;
-    chassis.rotation.z = turn * pace * 0.032;
-    driver.position.set(0.07 * turn, 1.565 + 0.6 * bounce, -0.055);
-    driver.rotation.set(0.055 + pace * 0.06, PI - turn * 0.25, turn * 0.095, "YXZ");
+    const turbo = speed > 25;
+    const bounce = timeSeconds ? (Math.sin(distance * 1.13) + .42 * Math.sin(distance * 2.6)) * pace * .012 : 0;
+    const lean = THREE.MathUtils.clamp(turn + slide * .45, -1, 1);
+    // 4개 바퀴는 노면에 두고 가속과 감속의 하중 이동을 차체에만 적용한다.
+    chassis.position.y = bounce - .024 * Math.abs(impulse);
+    chassis.rotation.set(.062 * impulse, 0, lean * pace * (timeSeconds ? .074 : .03));
+    driver.position.set(.1 * lean, 1.565 + .6 * bounce - (turbo ? .055 : 0), -.055 + .064 * impulse);
+    driver.rotation.set(.055 + pace * .06 + (turbo ? .105 : 0) - .095 * impulse,
+      PI - turn * .23 + slide * .38, lean * .185, "YXZ");
+    led.color.setScalar(1 + Math.max(0, -impulse) * .85);
     // 25m/s를 넘는 서버 터보 구간에만 배기구 축을 따라 분사한다.
-    flame.visible = speed > 25;
+    flame.visible = turbo;
     if (flame.visible) {
-      flame.scale.z = 1.05 + 0.16 * Math.sin(timeSeconds * 42) + 0.09 * Math.sin(timeSeconds * 67);
-      jet.opacity = 0.8 + 0.15 * Math.sin(timeSeconds * 36);
+      flame.scale.z = 1.52 + .5 * Math.max(0, impulse) + .14 * Math.sin(timeSeconds * 29) + .08 * Math.sin(timeSeconds * 43);
+      jet.opacity = .87 + .09 * Math.sin(timeSeconds * 27);
     } else flame.scale.z = 0;
     for (let i = 0; i < 4; i++) {
       const side = i % 2 ? 1 : -1;
@@ -246,7 +272,8 @@ export function createKart(look: Look | undefined, main: boolean) {
       const scale = front ? 0.88 : 1;
       wheel.position.set(side * (front ? 0.808 : 0.85), radius * scale, front ? -0.836 : 0.85);
       wheel.scale.setScalar(scale);
-      wheel.rotation.set(-side * distance / (radius * scale), (side < 0 ? PI : 0) - (front ? turn * 0.37 : 0), 0, "YXZ");
+      const countersteer = turn * .37 - slide * .62;
+      wheel.rotation.set(-side * distance / (radius * scale), (side < 0 ? PI : 0) - (front ? countersteer : 0), 0, "YXZ");
       wheel.updateMatrix();
       wheels.setMatrixAt(i, wheel.matrix);
     }
@@ -261,13 +288,11 @@ export function createKart(look: Look | undefined, main: boolean) {
     wheels.dispose();
     rider.dispose();
     for (const material of [enamel, matte, led, jet]) material.dispose();
-    if (--kit.users === 0) {
-      kits.delete(main);
-      for (const geometry of [kit.body, kit.lights, kit.wheel, kit.fire]) geometry.dispose();
-    }
+    releaseKit(main, kit);
+    if (alternate) releaseKit(!main, alternate);
   }
   update(0, 0, 0, 0);
-  return { root, update, dispose };
+  return { root, update, setMain, dispose };
 }
 
 function makePlaneKit(main:boolean){

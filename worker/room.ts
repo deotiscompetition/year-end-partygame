@@ -14,7 +14,7 @@ import { arenas, isArena, isFieldGame } from "../src/game/engine";
 import { applyInput, liveValue, newRun, rankPlayers, rankTeams, REFLEX_MAX_DELAY_MS, REFLEX_NO_RESPONSE_MS, valueLabel, type GameDef, type PlayerRank, type Run, type TeamRank } from "../src/game/engine";
 import {
   clientMessage, COUNTDOWN_MS, DEFAULT_BILLBOARD_LINES, DEFAULT_BILLBOARD_TICKER, displayName, MAX_ENTRY_ATTEMPTS, MAX_PLAYERS, MAX_SOLO_PLAYERS, rankByScore, TEAM_COLORS, withDuration,
-  type ClientMessage, type ErrorCode, type GameMode, type Leader, type ScreenTab, type Personal, type Phase, type PlayedGame, type PlazaPlayer, type RoundRecord, type ServerMessage, type StageView, type TeamInfo, type TopPlayer,
+  type ClientMessage, type ErrorCode, type GameMode, type Leader, type ScreenTab, type Personal, type Phase, type PlazaScores, type PlayedGame, type PlazaPlayer, type RoundRecord, type ServerMessage, type StageView, type TeamInfo, type TopPlayer,
 } from "../src/game/protocol";
 import type { Registry } from "./registry";
 
@@ -445,6 +445,7 @@ export class Room extends DurableObject<Env> {
   private input(playerId: string, message: Extract<ClientMessage, { t: "input" }>): void {
     const room = this.room!;
     if (room.phase !== "playing" || room.startedAt === null || room.tag) return;
+    if (message.startedAt !== undefined && message.startedAt !== room.startedAt) return;
     const def = this.currentDef();
     if (!def || !room.runs[playerId]) return;
     const now = Date.now();
@@ -802,16 +803,28 @@ export class Room extends DurableObject<Env> {
     return { id, nickname, teamId, avatar: avatar ?? null, avatarBase: avatarBase ?? DEFAULT_AVATAR_BASE };
   }
 
-  private plazaScores(): ServerMessage | null {
+  private plazaScores(): PlazaScores | null {
     const room = this.room!;
     if (room.phase !== "playing" || room.startedAt === null) return null;
     const def = this.currentDef();
     if (!def) return null;
     const empty = newRun();
-    return {
+    const report: PlazaScores = {
       t: "plazaScores", startedAt: room.startedAt,
       scores: room.players.map(({ id }) => [id, valueLabel(def, room.runs[id] ?? empty)]),
     };
+    // stageMessage에서 계산한 이 라운드의 순위를 그대로 사용한다. 미입력과 실제 0점을 구분한다.
+    if (!room.tag || room.mode === "team") {
+      const rows = new Map(room.players.map((p, i) => [p.id, i]));
+      if (!room.tag) report.feeds = this.liveRanking.map(({playerId, rank}) => {
+        const run = room.runs[playerId];
+        return [rows.get(playerId)!, rank, run.value, run.wrong, run.out ? 2 : run.finishedAt !== null ? 1 : 0];
+      });
+      if (room.mode === "team") {
+        report.teams = rankTeams(this.liveRanking, id => room.players[rows.get(id)!]?.teamId, room.teams.map(t => t.id));
+      }
+    }
+    return report;
   }
 
   private broadcastScreen(message: ServerMessage): void {

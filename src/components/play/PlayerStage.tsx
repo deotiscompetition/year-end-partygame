@@ -3,7 +3,7 @@
 import { useLayoutEffect, useRef } from "react";
 import { AvatarArt } from "@/components/AvatarArt";
 import { decodeStyle, styleColor, type AvatarBase, type Style } from "@/game/avatar";
-import { RACE_METERS, STROOP_COLORS, type GameDef, type GameInput, type Run } from "@/game/engine";
+import { RACE_METERS, RACE_STRIDE, STROOP_COLORS, type GameDef, type GameInput, type Run } from "@/game/engine";
 import styles from "./PlayerStage.module.css";
 
 type Props = {
@@ -11,7 +11,8 @@ type Props = {
   run: Run;
   avatar: string | null;
   avatarBase: AvatarBase;
-  input: GameInput | null;
+  input: GameInput | { type: "observed" } | null;
+  broadcast?: boolean;
   done: boolean;
 };
 
@@ -28,7 +29,7 @@ const tau = Math.PI * 2;
 // 하늘, 지평선, 바닥색. 장면의 높이를 100으로 두고 양옆으로 배경을 확장한다.
 const themes: Record<string, [string, string, string]> = {
   tap: ["#381869", "#bb3b92", "#552678"],
-  shake: ["#085493", "#4ccfd2", "#1591a9"],
+  mole: ["#3a97ce", "#caf88a", "#758e39"],
   rub: ["#2a285f", "#846ec2", "#493e89"],
   race: ["#269eee", "#9ae7ff", "#dc5142"],
   keys: ["#251453", "#9953b2", "#4c2f73"],
@@ -233,9 +234,9 @@ function draw(back: CanvasRenderingContext2D, front: CanvasRenderingContext2D, a
   const bg = brush(back);
   const choice = input?.type === "answer" ? input.choice : -1;
   const lane = input?.type === "tap" ? input.lane : 2;
-  const side = run.lastFoot ? (run.lastFoot === "L" ? -1 : 1) : run.value % 2 ? 1 : -1;
+  const side = id === "race" && !run.lastFoot ? (Math.floor(run.value/RACE_STRIDE)%2 ? 1 : -1) : run.lastFoot ? (run.lastFoot === "L" ? -1 : 1) : run.value % 2 ? 1 : -1;
   const punch = Math.sin(Math.PI * Math.min(1, t * 1.4));
-  const beat = Math.sin(t * Math.PI);
+  const beat = id==="race" && t<1 ? Math.abs(Math.sin(Math.PI*run.value/RACE_STRIDE)) : Math.sin(t * Math.PI);
   const { suit, hat, item, clothes } = style;
   const color = styleColor(style);
   const reach = Math.min(1, width / 235);
@@ -271,8 +272,8 @@ function draw(back: CanvasRenderingContext2D, front: CanvasRenderingContext2D, a
     x = key * 18 * reach;
     angle = key * punch * 4;
     y = -4 + punch * 5;
-  } else if (id === "shake" || id === "tilt") {
-    angle = (id === "shake" ? 14 : 7) * Math.sin(t * tau * 2) * (1 - t);
+  } else if (id === "tilt") {
+    angle = 7 * Math.sin(t * tau * 2) * (1 - t);
   } else if (id === "reflex" || id === "rps") {
     x = -28 * reach;
     y = -beat * 6;
@@ -317,18 +318,20 @@ function draw(back: CanvasRenderingContext2D, front: CanvasRenderingContext2D, a
       for (const s of sides) hand(s, s * 11, 58 + 13 * punch);
       break;
     }
-    case "shake":
-      for (const s of sides) {
-        const dx = s * 40 + angle;
-        const dy = 39 + s * angle;
-        line(x + s * 26, 67, dx, dy, "#fcbb5a", 5);
-        oval(dx, dy, 10, 14, s < 0 ? pink : gold);
-        line(dx - 8, dy, dx + 8, dy, mint, 4);
-        oval(dx - 3, dy - 7, 3, 3, "#fff9");
-        hand(s, s * 29 + angle * 0.3, 61 + s * angle * 0.45);
-        for (let i = 0; i < 3; i++) line(dx + s * 15, dy - 6 + i * 6, dx + s * (18 + beat * 10), dy - 11 + i * 11, cream);
-      }
+    case "mole": {
+      const px = 50 * reach;
+      oval(px, 85, 22, 7, "#583830");
+      const head = 65 + 11*punch;
+      box(px-14, head-10, 28, 26-9*punch, "#cb7641", 12, 2);
+      oval(px, head+5, 9, 5, cream);
+      for (const s of sides) oval(px+s*6, head-2, 1.6, 2.3, ink);
+      line(x+17, 59, px, 17+30*punch, "#e3b06a", 6);
+      box(px-20, 7+30*punch, 40, 17, "#fa456e", 5, 3);
+      box(px-7, 7+30*punch, 14, 17, gold, 3, 2);
+      hand(1, x+19, 57);
+      if (punch>.1) label("✦",px+24,45,punch*20,gold);
       break;
+    }
     case "rub": {
       const dx = side * (25 - 50 * (1 - t) ** 3);
       box(-42, 83, 84, 11, "#673a59", 3, 3);
@@ -407,7 +410,7 @@ function draw(back: CanvasRenderingContext2D, front: CanvasRenderingContext2D, a
       break;
     case "typing": {
       const text = input?.type === "typed" ? input.text : "";
-      const i = text.length % 10;
+      const i = (input?.type === "observed" ? run.value : text.length) % 10;
       box(-56, 65, 112, 28, "#1b3154", 6, 5);
       for (let j = 0; j < 20; j++) {
         const pressed = j === i && punch > 0.1;
@@ -522,7 +525,18 @@ function draw(back: CanvasRenderingContext2D, front: CanvasRenderingContext2D, a
       break;
     }
   }
-  if (beat > 0.01 && (miss || done || input?.type === "answer" || input?.type === "memory" || input?.type === "tap")) {
+  if (beat>.01 && !miss && id!=="race" && id!=="reflex") {
+    // 반동의 중심을 손 가까이에 두고 각 동작이 끝나면 입자를 지운다.
+    front.globalAlpha = beat;
+    for (let i=0; i<7; i++) {
+      const theta = i*tau/7 + side*.26;
+      const r = 25 + t*27;
+      const px = x + Math.cos(theta)*r, py = 56 + Math.sin(theta)*r*.72 - t*12;
+      line(px,py,px+Math.cos(theta)*beat*6,py+Math.sin(theta)*beat*6,i%2?gold:cream,2*beat);
+    }
+    front.globalAlpha = 1;
+  }
+  if (beat > 0.01 && (miss || done || (input?.type==="observed" && def.kind==="quiz") || input?.type === "answer" || input?.type === "memory" || input?.type === "tap")) {
     const px = x + (x > 0 ? -1 : 1) * 39;
     const py = 31 - 17 * t;
     front.globalAlpha = beat;
@@ -532,7 +546,7 @@ function draw(back: CanvasRenderingContext2D, front: CanvasRenderingContext2D, a
   }
 }
 
-export function PlayerStage({ def, run, input, done, avatar, avatarBase }: Props) {
+export function PlayerStage({ def, run, input, done, avatar, avatarBase, broadcast=false }: Props) {
   const stage = useRef<HTMLDivElement>(null);
   const actor = useRef<HTMLDivElement>(null);
   const back = useRef<HTMLCanvasElement>(null);
@@ -557,6 +571,7 @@ export function PlayerStage({ def, run, input, done, avatar, avatarBase }: Props
     let start = 0;
     let animation = 0;
     let duration = 0;
+    let fromMeters = 0, meters = 0;
     function paint(now: number) {
       if (!current || !width) return;
       const t = duration ? Math.min(1, Math.max(0, (now - start) / duration)) : 1;
@@ -569,7 +584,10 @@ export function PlayerStage({ def, run, input, done, avatar, avatarBase }: Props
         }
         a!.drawImage(backdrop,-width/2,0,width,100);
       }else scenery(a!, current.def.id, width);
-      draw(a!, b!, character!, current, width, t, miss);
+      if (current.def.kind === "race") {
+        meters = fromMeters + (current.run.value-fromMeters)*(1-(1-t)**2);
+        draw(a!, b!, character!, {...current, run:{...current.run,value:meters}}, width, t, miss);
+      } else draw(a!, b!, character!, current, width, t, miss);
       if (t < 1) animation = requestAnimationFrame(paint);
     }
     function resize() {
@@ -588,12 +606,18 @@ export function PlayerStage({ def, run, input, done, avatar, avatarBase }: Props
       paint(performance.now());
     }
     update.current = next => {
+      const observed = next.input?.type === "observed";
+      if (observed && current && current.avatarBase===next.avatarBase && current.run.value===next.run.value && current.run.wrong===next.run.wrong &&
+          current.done===next.done && current.run.played===next.run.played) return;
       if (current?.input === next.input && current.run === next.run && current.done === next.done &&
           current.avatarBase === next.avatarBase && current.def.id === next.def.id) return;
       miss = next.run.out || next.run.wrong > (current?.run.wrong ?? next.run.wrong);
+      const animate = !observed || !!current;
+      fromMeters = meters;
       current = next;
       start = performance.now();
-      duration = reduced.matches || !next.input ? 0 : next.done ? 550 : next.def.kind === "counter" || next.def.kind === "race" ? 180 : 320;
+      duration = reduced.matches || !next.input || !animate ? 0 : next.done ? 550 : observed ? 415 :
+        next.def.kind === "counter" || next.def.kind === "race" ? 180 : 320;
       cancelAnimationFrame(animation);
       paint(start);
     };
@@ -613,7 +637,7 @@ export function PlayerStage({ def, run, input, done, avatar, avatarBase }: Props
 
   if (!enabled) return null;
   return (
-    <div ref={stage} className={styles.stage} aria-hidden="true">
+    <div ref={stage} data-broadcast={broadcast} className={styles.stage} aria-hidden="true">
       <canvas ref={back} className={styles.layer} />
       <div ref={actor} className={styles.actor}><AvatarArt avatar={avatar} base={avatarBase} motion="play" className={styles.art} /></div>
       <canvas ref={front} className={styles.layer} />

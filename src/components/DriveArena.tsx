@@ -1,5 +1,7 @@
 "use client";
 
+import { Camera, Radio, Zap } from "lucide-react";
+import { nearbyRivals, racePlaces } from "@/game/raceBroadcast";
 import { useEffect, useRef, useState } from "react";
 import { mountDriveWorld, type RaceView, type RivalLabel } from "./DriveWorld";
 import {mountFlightWorld} from "./FlightWorld";
@@ -14,23 +16,6 @@ import css from "./DriveArena.module.css";
 
 type Car = DriveFrame["players"][number];
 const depth = (d: number) => 24 / (24 + d);
-
-// 서버 순위는 거리가 먼 선수부터 온다. 같은 구역에서는 내 앞에 가장 가까운 선수를 표시한다.
-function nearbyRivals(players: Car[], car: Car) {
-  const occupied = new Set<number>();
-  const rivals: Car[] = [];
-  for (let i=players.length-1;i>=0;i--) {
-    const p=players[i];
-    const gap=p.distance-car.distance;
-    if (gap>110) break;
-    if (p===car || gap<0 || (gap<8 && Math.abs(car.altitude-p.altitude)<.55 && Math.abs(car.x-p.x)<.6)) continue;
-    const tile=Math.floor(gap/10)*9+Math.round(p.altitude)*3+Math.round(p.x);
-    if (occupied.has(tile)) continue;
-    occupied.add(tile);
-    rivals.push(p);
-  }
-  return rivals;
-}
 
 // 이미 사용 중인 효과 캔버스에 이름표를 그린다. 가까운 순서로 공간을 배정해 가림을 줄인다.
 function rivalLabels(g: CanvasRenderingContext2D) {
@@ -261,7 +246,7 @@ function Track({ view, seed,flight,weather }: {view:RaceView & {deadline:number|
           edge.addColorStop(.77,"transparent");edge.addColorStop(1,"#ff4614");
           g.fillStyle=edge;g.fillRect(0,0,w,h);
         }
-        if(turbo||age<1){
+        if((flight||!world||(!state.drift&&age<1))&&(turbo||age<1)){
           const span=anchor?h:w;
           for(let i=0;i<28;i++){
             const side=i%2?1:-1;
@@ -293,7 +278,7 @@ function Track({ view, seed,flight,weather }: {view:RaceView & {deadline:number|
     <canvas ref={seaCanvas} aria-hidden className="absolute inset-0 h-full w-full" />
     <canvas ref={model} aria-hidden className="absolute inset-0 h-full w-full" />
     <canvas ref={canvas} className="absolute inset-0 h-full w-full" />
-    {fallback&&!flight&&rivals.map(p=><Kart key={p.id} car={p} looks={looks} ahead={p.distance-car.distance} main={false}/>)}
+    {fallback&&!flight&&rivals.filter(p=>p.distance>=car.distance).map(p=><Kart key={p.id} car={p} looks={looks} ahead={p.distance-car.distance} main={false}/>)}
     {fallback&&flight&&<span className={css.plane} style={{left:(50+car.x*28)+"%",top:(55-car.altitude*15.5)+"%"}}>✈</span>}
     {fallback&&!flight&&<Kart car={car} looks={looks} ahead={0} main />}
   </>;
@@ -308,7 +293,12 @@ export function DriveArena({frame,looks,playerId,onMove,onAction,end=null,offset
   frame:DriveFrame; looks:TagLooks; playerId?:string; onMove?:(x:number,y:number)=>void;
 }) {
   const {players,flight=false,weather="sun"}=frame;
-  const car = playerId ? players.find(p=>p.id===playerId) : players[0];
+  const [pinned, setPinned] = useState<string>();
+  const callout = useRef<HTMLDivElement>(null);
+  const former = useRef<string>(undefined);
+  const selected = !playerId && pinned ? players.find(p=>p.id===pinned) : undefined;
+  if (pinned && !selected) setPinned(undefined);
+  const car = playerId ? players.find(p=>p.id===playerId) : selected ?? players[0];
   useEffect(()=>{
     if (!onMove) return;
     function key(e:KeyboardEvent) {
@@ -324,6 +314,19 @@ export function DriveArena({frame,looks,playerId,onMove,onAction,end=null,offset
     window.addEventListener("keydown",key);
     return ()=>window.removeEventListener("keydown",key);
   },[onMove,onAction,flight]);
+  useEffect(()=>{
+    const leader = players[0], formerId=former.current;
+    former.current=leader?.id;
+    if (!leader || !formerId || formerId===leader.id || !callout.current) return;
+    // 카메라 고정 해제나 이탈은 추월로 표시하지 않는다.
+    if (!players.some(p=>p.id===formerId)) return;
+    const card=callout.current;
+    card.textContent="선두 교체  ·  "+leader.name;
+    const still=matchMedia("(prefers-reduced-motion: reduce)").matches;
+    card.getAnimations().forEach(a=>a.cancel());
+    card.animate([{opacity:0,transform:still?"none":"translateY(8px)"},{opacity:1,transform:"none",offset:.13},
+      {opacity:1,offset:.78},{opacity:0}],{duration:1550});
+  },[players]);
   if(!car) return <p>{flight?"비행기":"차량"} 준비 중…</p>;
   const row=Math.floor(car.distance/GAP)+1;
   const target=flightRow(frame.road,row);
@@ -332,22 +335,44 @@ export function DriveArena({frame,looks,playerId,onMove,onAction,end=null,offset
     car.drift?"드리프트!":car.driftReady?"지금 좌우로 이동!":car.charge===100?"부스터 준비 완료":"드리프트 후 좌우 이동";
   const distance=Math.floor(car.distance);
   const rank=players.findIndex(p=>Math.floor(p.distance)===distance)+1;
-  const places: number[] = [];
-  if(!playerId)players.forEach((p,i) => places.push(i && Math.floor(p.distance) === Math.floor(players[i-1].distance) ? places[i-1] : i+1));
-  const rivals=nearbyRivals(players,car);
-  return <div className={css.layout}>
+  const places = !playerId ? racePlaces(players) : [];
+  const rivals=nearbyRivals(players,car,!playerId&&!flight);
+  const gap = players[0].distance - car.distance;
+  const chase = players[1] && players[0].distance - players[1].distance;
+  const difference = rank>1 ? "선두까지 "+gap.toFixed(1)+" m" : chase===undefined ? (flight?"단독 비행":"단독 주행") :
+    places[1]===1 ? "공동 선두" : "2위와 "+chase.toFixed(1)+" m 차이";
+  const event = impact ? impact+" 충돌 · 감속 중" : car.speed<16 ? "충돌 · 감속 중" :
+    car.boostMs>0 ? "터보 가속" : !playerId && car.drift ? "드리프트" : car.shieldMs>0 ? "방패 "+(car.shieldMs/1000).toFixed(1)+"초" : "";
+  return <div className={css.layout} data-broadcast={!playerId}>
     <div className={css.track} data-flight={flight} data-weather={weather} aria-label={flight?"스카이 윙스 경기장":"해안도로 경기장"}>
-      <Track weather={weather} key={frame.road} flight={flight} view={{car,looks,rivals,deadline:end===null?null:end-offset}} seed={frame.road}/>
+      <Track weather={weather} key={frame.road} flight={flight} view={{car,looks,rivals,broadcast:!playerId,deadline:end===null?null:end-offset}} seed={frame.road}/>
       {car.edgeHit&&<div className={css.edgeFlash} data-left={car.x<0} aria-hidden/>}
-      <div className={css.hud}>
-        <span className={css.driver}>
-          <AvatarArt avatar={looks[car.id]?.avatar??null} base={looks[car.id]?.avatarBase} className={css.portrait}/>
-          {rank}위 / {players.length}명
-        </span>
-        <span>{Math.floor(car.distance)} m</span><span>{skyLabel[weather]} · {Math.round(car.speed*3.6)} km/h</span>
-      </div>
-      <div className={css.hint}>{flight?"현재 "+heights[Math.round(car.altitude)+1]+" · ":""}{hint}</div>
-      <div className={css.status} data-impact={!!impact}>{impact?impact+" 충돌 · 감속 중":car.speed<16?"충돌! 감속 중":car.boostMs>0?"⚡ 터보!":car.shieldMs>0?"방패 "+(car.shieldMs/1000).toFixed(1)+"초":playerId?"":car.name+" 선두"}</div>
+      {playerId ? <>
+        <div className={css.hud}>
+          <span className={css.driver}>
+            <AvatarArt avatar={looks[car.id]?.avatar??null} base={looks[car.id]?.avatarBase} className={css.portrait}/>
+            {rank}위 / {players.length}명
+          </span>
+          <span>{distance} m</span><span>{skyLabel[weather]} · {Math.round(car.speed*3.6)} km/h</span>
+        </div>
+        <div className={css.hint}>{flight?"현재 "+heights[Math.round(car.altitude)+1]+" · ":""}{hint}</div>
+        <div className={css.status} data-impact={!!impact}>{event}</div>
+        {!flight && <div className={css.nitro} data-ready={car.charge===100}>
+          <Zap size={15} fill="currentColor"/><i><b style={{width:car.charge+"%"}}/></i>{car.charge}%
+        </div>}
+      </> : <>
+        <div className={css.onAir}>
+          <strong><Radio size={18}/> {selected?"선수 고정":"선두 추적"}</strong>
+          <b>{rank}위</b><span>{car.name}</span>
+        </div>
+        {!selected && <div className={css.callout} ref={callout}/>}
+        <div className={css.telemetry}>
+          <strong>{Math.round(car.speed*3.6)} <small>km/h</small></strong>
+          <span>{skyLabel[weather]} · {distance} m</span>
+          <i aria-label={"부스터 "+car.charge+"%"}><b style={{width:car.charge+"%"}}/></i>
+          <span>{event || difference}</span>
+        </div>
+      </>}
       {onMove&&<div className={css.controls}>
         {flight?<FlightStick move={onMove}/>:<>
           <button aria-label="왼쪽 차선" onClick={()=>onMove(-1,0)}>◀</button>
@@ -359,8 +384,19 @@ export function DriveArena({frame,looks,playerId,onMove,onAction,end=null,offset
         {!flight&&<button aria-label="오른쪽 차선" onClick={()=>onMove(1,0)}>▶</button>}
       </div>}
     </div>
-    {!playerId && <aside className={css.ranks}><h2>실시간 순위 · {players.length}명</h2>
-      {players.map((p,i)=><div key={p.id}><b>{places[i]}</b><AvatarArt avatar={looks[p.id]?.avatar ?? null} base={looks[p.id]?.avatarBase} className="size-10"/><span className="flex-1 truncate">{p.name}</span>{Math.floor(p.distance)} m</div>)}
+    {!playerId && <aside className={css.ranks} aria-label="레이스 카메라">
+      <header>
+        <h2>실시간 순위 <small>{players.length}명</small></h2>
+        <button type="button" onClick={()=>setPinned(undefined)} aria-pressed={!selected}><Camera size={17}/>선두 자동 추적</button>
+      </header>
+      {players.map((p,i)=><button key={p.id} type="button" aria-pressed={selected?.id===p.id}
+        aria-label={p.name+" 시점 고정"} data-watching={p.id===car.id}
+        onClick={()=>setPinned(selected?.id===p.id ? undefined : p.id)}>
+        <b>{places[i]}</b>
+        <AvatarArt avatar={looks[p.id]?.avatar ?? null} base={looks[p.id]?.avatarBase} className={css.racer}/>
+        <span>{p.name}</span>
+        <small>{places[i]===1?Math.floor(p.distance)+" m":"−"+(players[0].distance-p.distance).toFixed(1)+" m"}</small>
+      </button>)}
     </aside>}
   </div>;
 }

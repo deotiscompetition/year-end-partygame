@@ -2,6 +2,7 @@
 
 import type { AvatarBase } from "@/game/avatar";
 import { MolePark } from "./MolePark";
+import { ShakePad } from "./ShakePad";
 import { PlayerStage } from "./PlayerStage";
 
 import clsx from "clsx";
@@ -39,16 +40,17 @@ export function GamePad({ avatar, avatarBase, def, seed, startedAt, initialRun, 
   const flush = useCallback(() => {
     if (pending.current.length === 0) return;
     const inputs = pending.current.slice(0, MAX_BATCH);
-    if (send({ t: "input", inputs })) pending.current.splice(0, inputs.length);
-  }, [send]);
+    if (send({ t: "input", inputs, startedAt })) pending.current.splice(0, inputs.length);
+  }, [send, startedAt]);
 
   useEffect(() => {
-    const id = setInterval(flush, INPUT_FLUSH_MS);
+    // 연속 스윙을 전광판에 빠르게 전달한다. 마지막 묶음이 종료 후에 도착할 가능성도 낮춘다.
+    const id = setInterval(flush, def.id === "shake" ? INPUT_FLUSH_MS / 2 : INPUT_FLUSH_MS);
     return () => {
       clearInterval(id);
       flush();
     };
-  }, [flush]);
+  }, [flush, def.id]);
 
   const act = useCallback((input: GameInput) => {
     if (input.type === "field") return runRef.current;
@@ -81,7 +83,7 @@ export function GamePad({ avatar, avatarBase, def, seed, startedAt, initialRun, 
         )}
         <span className="rounded-full bg-gold px-3 text-lg font-black tabular-nums text-night">{timeLeft}초</span>
       </div>
-      {def.id !== "mole" && <PlayerStage def={def} run={run} avatar={avatar} avatarBase={avatarBase} input={lastInput} done={done} />}
+      {def.id !== "mole" && def.id !== "shake" && <PlayerStage def={def} run={run} avatar={avatar} avatarBase={avatarBase} input={lastInput} done={done} />}
       <div className="relative min-h-0 flex-1 [container-type:size]">
         {done ? <Finished def={def} run={run} /> : <Controls avatar={avatar} avatarBase={avatarBase} def={def} run={run} act={act} seed={seed} startedAt={startedAt} offset={offset} playerId={playerId} />}
       </div>
@@ -104,7 +106,7 @@ type Controls = Appearance & { def: GameDef; run: Run; act: (input: GameInput) =
 function Controls(props: Controls) {
   switch (props.def.kind) {
     case "counter":
-      if (props.def.input === "shake") return <Shake {...props} />;
+      if (props.def.input === "shake") return <ShakePad {...props} />;
       if (props.def.input === "rub") return <Rub {...props} />;
       return <Tap {...props} />;
     case "race": return <Race {...props} />;
@@ -124,40 +126,6 @@ function Tap({ run, act }: Controls) {
       <span className="text-8xl font-black tabular-nums">{run.value}</span>
       <span className="text-2xl font-bold">계속 누르세요!</span>
     </button>
-  );
-}
-
-const SHAKE_THRESHOLD = 16;
-const SHAKE_GAP_MS = 120;
-
-function Shake({ run, act }: Controls) {
-  const [sensing, setSensing] = useState(false);
-  useEffect(() => {
-    let last = 0;
-    function onMotion(event: DeviceMotionEvent) {
-      const a = event.acceleration ?? event.accelerationIncludingGravity;
-      if (!a) return;
-      setSensing(true);
-      const size = Math.hypot(a.x ?? 0, a.y ?? 0, a.z ?? 0);
-      const threshold = event.acceleration ? SHAKE_THRESHOLD : SHAKE_THRESHOLD + 10;
-      if (size > threshold && event.timeStamp - last > SHAKE_GAP_MS) {
-        last = event.timeStamp;
-        act({ type: "count", n: 1 });
-      }
-    }
-    window.addEventListener("devicemotion", onMotion);
-    return () => window.removeEventListener("devicemotion", onMotion);
-  }, [act]);
-  return (
-    <div className="flex size-full flex-col items-center justify-center gap-4 p-6 text-center">
-      <span className="text-8xl font-black tabular-nums text-gold">{run.value}</span>
-      <span className="text-2xl font-bold">폰을 흔드세요!</span>
-      {!sensing && (
-        <button onPointerDown={() => act({ type: "count", n: 1 })} className="rounded-xl border border-line px-6 py-4 text-mist">
-          센서가 안 되면 여기를 누르세요
-        </button>
-      )}
-    </div>
   );
 }
 

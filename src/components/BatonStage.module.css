@@ -1,0 +1,59 @@
+.stage {
+  position:relative;
+  width:100%;
+  height:100%;
+  isolation:isolate;
+  overflow:hidden;
+  pointer-events:none;
+  background:
+    radial-gradient(ellipse at 15% 30%,#005ded66,transparent 53%),
+    radial-gradient(ellipse at 92% 60%,#bd22fd66,transparent 55%),
+    linear-gradient(#100e42,#23104b 47%,#562497 66%,#141d51 67%,#080e30);
+}
+.canvas,.fallback,.lights,.grid {position:absolute;inset:0;width:100%;height:100%}
+.lights {
+  background:
+    conic-gradient(from 141deg at 2% -4%, transparent, #5bfaff63 9deg, transparent 20deg),
+    conic-gradient(from 196deg at 98% -4%, transparent, #ff87e388 10deg, transparent 23deg),
+    radial-gradient(ellipse at 50% 66%, #84e6ff77,transparent 55%),
+    radial-gradient(ellipse at 50% 66%, #a9eaff 0, transparent 2%) center/100% 100%;
+}
+.lights::before,.lights::after {
+  content:"";
+  position:absolute;
+  left:0;
+  width:100%;
+  top:61%;
+  height:5%;
+  background:radial-gradient(circle,#abefff 6%,transparent 24%) 0 0 / 24px 100% repeat-x;
+  filter:drop-shadow(0 0 5px #8eeaff);
+  opacity:.83;
+}
+.lights::after {top:56%;left:12px;opacity:.3}
+.grid {
+  top:66%;
+  height:90%;
+  background:
+    linear-gradient(#a9a2ff55 1px,transparent 1px) 0 0 / 100% 15%,
+    linear-gradient(90deg,#a9a2ff55 1px,transparent 1px) 0 0 / 8% 100%;
+  transform:perspective(22vh) rotateX(64deg);
+  transform-origin:top;
+  border-top:3px solid #94caff;
+  box-shadow:0 0 16px #8deeff;
+}
+.fallback:not([hidden]) {display:flex}
+.slot {flex:1;position:relative;container-type:size;display:grid;place-items:center}
+.slot::before {
+  content:"";position:absolute;bottom:9%;width:81cqmin;height:13cqmin;
+  left:50%;translate:-50%;border-radius:50%;border:3px solid var(--accent);
+  background:#192046;box-shadow:0 0 16px var(--accent);
+}
+.sprite {position:relative;width:76cqmin;height:76cqmin;rotate:var(--lean,0deg);transform-origin:50% 85%}
+.figure {width:100%;height:100%}
+.stick {
+  position:absolute;left:31%;bottom:34%;height:50%;width:5%;border-radius:80px;
+  background:linear-gradient(90deg,var(--accent),white,var(--accent));
+  transform-origin:50% 100%;rotate:var(--swing,-43deg);box-shadow:0 0 10px var(--accent);
+  border-bottom:2cqmin solid #ffb52e;
+}
+.slot[data-hit=true] .stick {box-shadow:0 0 5px white,0 0 25px 6px var(--accent)}
