@@ -13,9 +13,13 @@ export async function hashPass(value: string) {
   return Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2,"0")).join("");
 }
 
+function canVerify(env: Env) {
+  return !!env.TOSS_SECRET_KEY?.startsWith(env.ENVIRONMENT === "production" ? "live_sk_" : "test_sk_");
+}
+
 function configured(env: Env) {
   const prefix = env.ENVIRONMENT === "production" ? "live" : "test";
-  return env.TOSS_CLIENT_KEY?.startsWith(prefix + "_ck_") && env.TOSS_SECRET_KEY?.startsWith(prefix + "_sk_");
+  return env.TOSS_CLIENT_KEY?.startsWith(prefix + "_ck_") && canVerify(env);
 }
 
 type Payment = {
@@ -34,7 +38,7 @@ async function toss(env: Env, orderId: string, paymentKey?: string): Promise<Pay
     signal: AbortSignal.timeout(30000),
   });
   if (!res.ok) {
-    if (res.status >= 500 || res.status === 429 || res.status === 401) throw new Error("TOSS_UNAVAILABLE");
+    if (res.status >= 500 || [401,403,408,429].includes(res.status)) throw new Error("TOSS_UNAVAILABLE");
     return null;
   }
   const data = await res.json<Payment>();
@@ -59,7 +63,7 @@ async function identity(secret: string, nonce: string) {
 }
 
 export async function stillPaid(env: Env, id: string, issuedAt: number) {
-  if (!configured(env)) throw new Error("TOSS_UNAVAILABLE");
+  if (!canVerify(env)) throw new Error("TOSS_UNAVAILABLE");
   const data = await toss(env,id);
   return data && Date.parse(data.approvedAt) === issuedAt;
 }
@@ -69,8 +73,10 @@ export async function checkout(request: Request, env: Env) {
   const read = request.method === "GET";
   const recent = read && path === "/api/payments/recent";
   const ready = configured(env);
-  if (read && path === "/api/payments/config") return reply({ clientKey:ready ? env.TOSS_CLIENT_KEY : null, amount:PRICE });
-  if (!ready) return recent ? reply({code:null}) : reply({error:"NOT_CONFIGURED"},503);
+  const hasOrder = /(?:^|;\s*)lastOrder=/.test(request.headers.get("Cookie") ?? "");
+  if (read && path === "/api/payments/config") return reply({ clientKey:ready ? env.TOSS_CLIENT_KEY : null, amount:PRICE, hasOrder });
+  if (recent && !hasOrder) return reply({code:null});
+  if (!canVerify(env) || (!ready && path === "/api/payments/order")) return reply({error:"NOT_CONFIGURED"},503);
   const secret = env.TOSS_SECRET_KEY!;
   const ip = request.headers.get("CF-Connecting-IP") ?? "local";
   if (!(await env.ADMIN_LIMIT.limit({key:"payments:"+ip})).success) return reply({error:"RATE_LIMITED"},429);
@@ -102,8 +108,14 @@ export async function checkout(request: Request, env: Env) {
   try {
     // 응답 유실이나 재시도 시 주문 조회로 실제 승인 결과를 복원한다.
     let data: Payment | null = null;
-    if (body) data = await toss(env,id,body.paymentKey).catch(()=>null);
+    let uncertain = false;
+    if (body) {
+      try { data = await toss(env,id,body.paymentKey); }
+      catch { uncertain = true; }
+    }
     if (!data) data = await toss(env,id);
+    // 승인 응답 시간 초과 직후에는 조회 결과도 아직 없을 수 있다.
+    if (uncertain && !data) return reply({error:"PAYMENT_UNAVAILABLE"},503);
     if (!data || (body && body.paymentKey !== data.paymentKey)) return recent ? reply({code:null}) : reply({error:"PAYMENT_FAILED"},409);
     const issuedAt = Date.parse(data.approvedAt);
     const expiresAt = issuedAt + DAY_MS;

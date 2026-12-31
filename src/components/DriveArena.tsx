@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { mountDriveWorld, type RaceView } from "./DriveWorld";
+import { mountDriveWorld, type RaceView, type RivalLabel } from "./DriveWorld";
 import {mountFlightWorld} from "./FlightWorld";
 import { GAP, flightRow, roadRow, type DriveFrame } from "@/game/drive";
 import type { TagLooks } from "@/game/protocol";
@@ -14,6 +14,55 @@ import css from "./DriveArena.module.css";
 
 type Car = DriveFrame["players"][number];
 const depth = (d: number) => 24 / (24 + d);
+
+// 서버 순위는 거리가 먼 선수부터 온다. 같은 구역에서는 내 앞에 가장 가까운 선수를 표시한다.
+function nearbyRivals(players: Car[], car: Car) {
+  const occupied = new Set<number>();
+  const rivals: Car[] = [];
+  for (let i=players.length-1;i>=0;i--) {
+    const p=players[i];
+    const gap=p.distance-car.distance;
+    if (gap>110) break;
+    if (p===car || gap<0 || (gap<8 && Math.abs(car.altitude-p.altitude)<.55 && Math.abs(car.x-p.x)<.6)) continue;
+    const tile=Math.floor(gap/10)*9+Math.round(p.altitude)*3+Math.round(p.x);
+    if (occupied.has(tile)) continue;
+    occupied.add(tile);
+    rivals.push(p);
+  }
+  return rivals;
+}
+
+// 이미 사용 중인 효과 캔버스에 이름표를 그린다. 가까운 순서로 공간을 배정해 가림을 줄인다.
+function rivalLabels(g: CanvasRenderingContext2D) {
+  let w=0,h=0;
+  const placed: {x:number;y:number;half:number}[]=[];
+  const draw:RivalLabel=(name,position,ownPlane)=>{
+    if(position.z<0||position.z>1||Math.abs(position.x)>1)return;
+    const x=(1+position.x)*w/2,y=(1-position.y)*h/2-16;
+    if(y<45||y>h*.74)return;
+    g.save();
+    g.font="bold 12px Pretendard, system-ui, sans-serif";
+    const half=Math.min(50,g.measureText(name).width/2)+8;
+    // 저공 비행 중인 상대 이름표가 내 조종석·날개를 가리지 않게 한다.
+    const overlapsPlane=ownPlane && Math.abs(x-(ownPlane.x+1)*w/2)<h*.17+half
+      && Math.abs(y-(1-ownPlane.y)*h/2)<h*.13;
+    if(overlapsPlane||x<half+2||x>w-half-2||
+       (y<84&&Math.abs(x-w/2)<half+125)||
+       placed.some(b=>Math.abs(b.x-x)<half+b.half+4 && Math.abs(b.y-y)<28)){
+      g.restore();
+      return;
+    }
+    placed.push({x,y,half});
+    g.translate(x,y);
+    g.beginPath();g.roundRect(-half,-10,half*2,20,10);
+    g.fillStyle="#061739e8";g.fill();
+    g.strokeStyle="#81edff";g.lineWidth=1;g.stroke();
+    g.fillStyle="#81edff";g.beginPath();g.moveTo(-4,10);g.lineTo(0,15);g.lineTo(4,10);g.fill();
+    g.fillStyle="#fff";g.textAlign="center";g.textBaseline="middle";g.fillText(name,0,0,100);
+    g.restore();
+  };
+  return { draw, reset(width:number,height:number){w=width;h=height;placed.length=0;} };
+}
 
 function Kart({ car, looks, main, ahead }: { car: Car; looks: TagLooks; main: boolean; ahead: number }) {
   const z = depth(ahead);
@@ -39,6 +88,7 @@ function Track({ view, seed,flight,weather }: {view:RaceView & {deadline:number|
   useEffect(() => {
     const el = canvas.current!;
     const g = el.getContext("2d")!;
+    const labels=rivalLabels(g);
     const coneBody=new Path2D("M-22 -9L-5 -59Q0 -62 5 -59L22 -9Q0 -3 -22 -9");
     const stripes=new Path2D("M-18 -20L-14 -31Q0 -27 14 -31L18 -20Q0 -16 -18 -20M-11 -40L-8 -49H8L11 -40Q0 -37 -11 -40");
     const bolt=new Path2D("M3 -59L-16 -31H-3L-8 -13L16 -42H3L10 -59Z");
@@ -87,7 +137,8 @@ function Track({ view, seed,flight,weather }: {view:RaceView & {deadline:number|
       const {deadline}=goal.current;
       const remaining=deadline===null?Infinity:Math.max(0,deadline-Date.now());
       const finishGap=remaining*.024;
-      const anchor=world?.draw(goal.current,now,w,h,reduced.matches,finishGap);
+      labels.reset(w,h);
+      const anchor=world?.draw(goal.current,now,w,h,reduced.matches,finishGap,labels.draw);
       if(!world&&flight){
         for(let i=4;i>=1;i--){
           const row=Math.floor(d/GAP)+i,z=depth(row*GAP-d);
@@ -279,17 +330,11 @@ export function DriveArena({frame,looks,playerId,onMove,onAction,end=null,offset
   const impact=car.edgeHit?(car.edgeHit==="rail"?"가드레일":"절벽"):car.impact?({wall:"벽",rim:"링 테두리",mine:"기뢰"})[car.impact]:null;
   const hint=flight?"링 "+car.rings+"개 · 다음 "+["왼쪽","중앙","오른쪽"][target.ring+1]+" "+heights[target.altitude+1]+" "+Math.ceil(row*GAP-car.distance)+"m":
     car.drift?"드리프트!":car.driftReady?"지금 좌우로 이동!":car.charge===100?"부스터 준비 완료":"드리프트 후 좌우 이동";
-  const rank = 1+players.filter(p=>Math.floor(p.distance)>Math.floor(car.distance)).length;
+  const distance=Math.floor(car.distance);
+  const rank=players.findIndex(p=>Math.floor(p.distance)===distance)+1;
   const places: number[] = [];
-  players.forEach((p,i) => places.push(i && Math.floor(p.distance) === Math.floor(players[i-1].distance) ? places[i-1] : i+1));
-  const occupied = new Set<string>();
-  const rivals = players.filter(p=>{
-    const gap=p.distance-car.distance;
-    const tile=Math.round(p.altitude)+":"+Math.round(p.x)+":"+Math.floor(gap/10);
-    if (p===car || gap<0 || gap>110 || (gap<8 && Math.abs(car.altitude-p.altitude)<.55 && Math.abs(car.x-p.x)<.6) || occupied.has(tile)) return false;
-    occupied.add(tile);
-    return true;
-  });
+  if(!playerId)players.forEach((p,i) => places.push(i && Math.floor(p.distance) === Math.floor(players[i-1].distance) ? places[i-1] : i+1));
+  const rivals=nearbyRivals(players,car);
   return <div className={css.layout}>
     <div className={css.track} data-flight={flight} data-weather={weather} aria-label={flight?"스카이 윙스 경기장":"해안도로 경기장"}>
       <Track weather={weather} key={frame.road} flight={flight} view={{car,looks,rivals,deadline:end===null?null:end-offset}} seed={frame.road}/>

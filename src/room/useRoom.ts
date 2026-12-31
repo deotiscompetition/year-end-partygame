@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { ClientMessage, ServerMessage, StageView, TagLooks } from "@/game/protocol";
 import type { ArenaFrame } from "@/game/arena";
 import { decodeArena, type ArenaPacket } from "@/game/arenaWire";
-import { isArena } from "@/game/engine";
+import { isArena, isFieldGame } from "@/game/engine";
 
 function socketUrl(code: string): string {
   const { protocol, hostname, host } = window.location;
@@ -23,16 +23,21 @@ type Options = {
 
 /** 이만큼 연달아 실패하면 재접속을 멈춥니다(약 2분). 켜 둔 탭이 요청을 계속 만들지 않게 합니다. */
 const MAX_RETRIES = 20;
+const RESPONSE_TIMEOUT = 15000;
+export type ConnectionEnd = "closed" | "lost" | "replaced" | "kicked" | "attempts";
 
 export function useRoom({ code, hello, onMessage }: Options) {
   const [connected, setConnected] = useState(false);
-  const [ended, setEnded] = useState<"closed" | "lost" | null>(null);
+  const [ended, setEnded] = useState<ConnectionEnd | null>(null);
   const [session, setSession] = useState(0);
   const [stage, setStage] = useState<StageView | null>(null);
   const [tag, setTag] = useState<ArenaFrame | null>(null);
   const [tagLooks, setTagLooks] = useState<TagLooks>({});
   const [offset, setOffset] = useState(0);
   const socketRef = useRef<WebSocket | null>(null);
+  const [joining, setJoining] = useState(false);
+  const joinLock = useRef(false);
+  const replyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const handlers = useRef({ hello, onMessage });
   useEffect(() => {
     handlers.current = { hello, onMessage };
@@ -41,6 +46,7 @@ export function useRoom({ code, hello, onMessage }: Options) {
   useEffect(() => {
     if (!code) return;
     let closed = false;
+    let current: WebSocket;
     let retry = 0;
     let timer: ReturnType<typeof setTimeout>;
     let best = -Infinity;
@@ -52,19 +58,36 @@ export function useRoom({ code, hello, onMessage }: Options) {
     }
     function open() {
       const socket = new WebSocket(socketUrl(code) + "?arena=1");
-      socketRef.current = socket;
+      current = socket;
+      let resuming = false;
+      let terminal = false;
+      function ready() {
+        clearTimeout(replyTimer.current);
+        retry = 0;
+        resuming = false;
+        socketRef.current = socket;
+        setConnected(true);
+      }
       socket.onopen = () => {
         if (closed) return;
-        retry = 0;
         resetTag(null);
-        setConnected(true);
         const message = handlers.current.hello();
+        // 복귀 시 personal → stage를 모두 받은 뒤에만 새 경기 입력을 허용한다.
+        resuming = message?.t === "resume";
+        if (!resuming) ready();
+        else replyTimer.current = setTimeout(() => socket.close(1000, "timeout"), RESPONSE_TIMEOUT);
         if (message) socket.send(JSON.stringify(message));
       };
       socket.onmessage = event => {
-        if (closed) return;
+        if (closed || terminal) return;
         const wire = JSON.parse(String(event.data)) as ServerMessage | ArenaPacket;
         const message = wire.t === "arena1" ? decodeArena(wire) : wire;
+        if (resuming && (message.t === "stage" || (message.t === "error" && message.code === "BAD_TOKEN"))) ready();
+        if (message.t === "entered" || message.t === "joined" || message.t === "error") {
+          clearTimeout(replyTimer.current);
+          joinLock.current = false;
+          setJoining(false);
+        }
         if (message.t === "tag" || message.t === "tagLooks") {
           if (message.startedAt !== tagStart) return;
           if (message.t === "tag") setTag(message.frame);
@@ -72,7 +95,8 @@ export function useRoom({ code, hello, onMessage }: Options) {
         }
         if (message.t === "stage") {
           const { gameId, phase, startedAt } = message.stage;
-          const next = message.stage.mode === "solo" && isArena(gameId) && phase === "playing" ? startedAt : null;
+          const playing3D = isFieldGame(gameId) || (message.stage.mode === "solo" && isArena(gameId));
+          const next = playing3D && phase === "playing" ? startedAt : null;
           if (tagStart !== next) resetTag(next);
           setStage(message.stage);
           // 지연이 가장 작았던 메시지가 서버 시각에 가장 가깝습니다.
@@ -82,14 +106,27 @@ export function useRoom({ code, hello, onMessage }: Options) {
             setOffset(measured);
           }
         }
-        if (message.t === "error" && message.code === "CLOSED") setEnded("closed");
+        if (message.t === "error" && ["CLOSED", "KICKED", "TOO_MANY_ATTEMPTS"].includes(message.code)) {
+          terminal = true;
+          socketRef.current = null;
+          setConnected(false);
+          setEnded(message.code === "CLOSED" ? "closed" : message.code === "KICKED" ? "kicked" : "attempts");
+        }
         handlers.current.onMessage?.(message);
       };
       socket.onclose = event => {
         if (closed) return;
+        clearTimeout(replyTimer.current);
+        socketRef.current = null;
+        joinLock.current = false;
+        setJoining(false);
         resetTag(null);
         setConnected(false);
-        if (event.code === 1000 || event.code === 4001 || event.code === 4002) return;
+        if (terminal) return;
+        if (event.code === 4001) return setEnded("replaced");
+        if (event.code === 4002) return setEnded("kicked");
+        if (event.code === 4003) return setEnded("attempts");
+        if (event.code === 1000) return setEnded(event.reason === "closed" ? "closed" : "lost");
         if (retry >= MAX_RETRIES) {
           setEnded("lost");
           return;
@@ -104,7 +141,9 @@ export function useRoom({ code, hello, onMessage }: Options) {
     return () => {
       closed = true;
       clearTimeout(timer);
-      socketRef.current?.close();
+      clearTimeout(replyTimer.current);
+      socketRef.current = null;
+      current.close();
     };
   }, [code, session]);
 
@@ -116,11 +155,17 @@ export function useRoom({ code, hello, onMessage }: Options) {
   const send = useCallback((message: ClientMessage) => {
     const socket = socketRef.current;
     if (socket?.readyState !== WebSocket.OPEN) return false;
+    if (message.t === "enter" || message.t === "join") {
+      if (joinLock.current) return false;
+      joinLock.current = true;
+      setJoining(true);
+      replyTimer.current = setTimeout(() => socket.close(1000, "timeout"), RESPONSE_TIMEOUT);
+    }
     socket.send(JSON.stringify(message));
     return true;
   }, []);
 
-  return { connected, stage, tag, tagLooks, offset, send, ended, reconnect };
+  return { connected, joining, stage, tag, tagLooks, offset, send, ended, reconnect };
 }
 
 /** 화면 타이머용. 주기적으로 현재 시각을 갱신합니다. */

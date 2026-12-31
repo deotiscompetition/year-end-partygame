@@ -36,7 +36,6 @@ export type TagState = {
   traps: Trap[];
 };
 
-const BOT = "tag-bot";
 const TOUCH = 1.15;
 const FREEZE_MS = 2000;
 const WALL_HALF = 2.5;
@@ -45,6 +44,8 @@ const DASH_MS = 650;
 const DASH_COOLDOWN_MS = 4500;
 export const TAG_EDGE = 80;
 const ZONE = TAG_EDGE / 2;
+const ITEM_STEP = ZONE / 2;
+const ITEM_SIDE = 8;
 const clamp = (v: number) => Math.max(-TAG_EDGE, Math.min(TAG_EDGE, v));
 const seconds = (actor: Actor) => Math.floor(actor.safeMs / 100) / 10;
 const active = (state: TagState) => Object.values(state.actors).filter(actor => actor.online);
@@ -56,11 +57,11 @@ export function newTag(now: number): TagState {
 // 구역마다 네 종류를 하나씩 배치하고, 이웃 구역에서는 순서를 바꿉니다.
 function makeItems(): Pickup[] {
   const kinds: TagItem[] = ["shield", "speed", "wall", "trap"];
-  return Array.from({ length: 64 }, (_, i) => {
-    const col = i % 8, row = Math.floor(i / 8);
+  return Array.from({ length: ITEM_SIDE ** 2 }, (_, i) => {
+    const col = i % ITEM_SIDE, row = Math.floor(i / ITEM_SIDE);
     const offset = Math.floor(col / 2) + Math.floor(row / 2);
     return {
-      x: (col + 0.5) * ZONE / 2 - TAG_EDGE, y: (row + 0.5) * ZONE / 2 - TAG_EDGE,
+      x: (col + 0.5) * ITEM_STEP - TAG_EDGE, y: (row + 0.5) * ITEM_STEP - TAG_EDGE,
       kind: kinds[(offset + col % 2 + 2 * (row % 2)) % 4], readyAt: 0,
     };
   });
@@ -71,6 +72,11 @@ function restore(state: TagState): void {
   state.items ??= makeItems();
   state.walls ??= [];
   state.traps ??= [];
+  // 이전 버전에서 저장한 경기의 가상 참가자는 재개하지 않는다.
+  if (state.actors["tag-bot"]) {
+    delete state.actors["tag-bot"];
+    if (state.it === "tag-bot") state.it = null;
+  }
 }
 
 // 한 사분면의 네 구역에 두 자리씩 둡니다. 첫 8명은 중앙에, 이후에는
@@ -111,34 +117,28 @@ export function syncTagPlayers(state: TagState, online: { id: string; nickname: 
   restore(state);
   const ids = new Set(online.map(player => player.id));
   for (const actor of Object.values(state.actors)) {
-    if (actor.id === BOT) continue;
     actor.online = ids.has(actor.id);
     if (!actor.online) actor.dx = actor.dy = 0;
   }
-  if (online.length !== 1) delete state.actors[BOT];
-  let index = Object.keys(state.actors).length - (state.actors[BOT] ? 1 : 0);
+  let index = Object.keys(state.actors).length;
   for (const { id, nickname } of online) {
     state.actors[id] ??= spawnPlayer(id, nickname, index++);
   }
-  if (online.length === 1 && !state.actors[BOT]) {
-    const human = state.actors[online[0].id];
-    state.actors[BOT] = spawn(BOT, "연습 봇", human.x + (human.x > 0 ? -12 : 12), human.y);
-  }
   // 임시 술래가 아직 아무도 잡지 않았다면 끊겼던 술래가 역할까지 이어받습니다.
-  if (state.disconnectedIt && ids.has(state.disconnectedIt)) {
+  if (ids.size >= 2 && state.disconnectedIt && ids.has(state.disconnectedIt)) {
     state.it = state.disconnectedIt;
     state.nextTagAt = state.disconnectedFreezeUntil ?? state.nextTagAt;
     delete state.disconnectedIt;
     delete state.disconnectedFreezeUntil;
     return;
   }
-  if (state.it && state.actors[state.it]?.online) return;
-  if (state.it && state.it !== BOT && !state.disconnectedIt) {
+  if (ids.size >= 2 && state.it && state.actors[state.it]?.online) return;
+  if (state.it && !state.disconnectedIt) {
     state.disconnectedIt = state.it;
     state.disconnectedFreezeUntil = state.nextTagAt;
   }
-  state.it = online.length === 1 ? BOT : online.length ? online[seed % online.length].id : null;
-  state.nextTagAt = state.time + FREEZE_MS;
+  state.it = ids.size >= 2 ? online[seed % online.length].id : null;
+  state.nextTagAt = state.it ? state.time + FREEZE_MS : state.time;
 }
 
 /** 입력 빈도나 대각선 이동으로 최고 속도를 넘지 못합니다. */
@@ -191,13 +191,13 @@ export function useTagItem(state: TagState, id: string): void {
 
 /** 한 틱 안에 벽을 건너는 대시와 벽 너머의 술래 접촉을 같은 선분으로 검사합니다. */
 function crosses(from: Point, to: Point, wall: Pick<Wall, "x" | "y" | "vertical">): boolean {
-  const axis = wall.vertical ? "x" : "y";
-  const along = wall.vertical ? "y" : "x";
-  const delta = to[axis] - from[axis];
+  const delta = wall.vertical ? to.x - from.x : to.y - from.y;
   if (!delta) return false;
-  const t = (wall[axis] - from[axis]) / delta;
+  const t = (wall.vertical ? wall.x - from.x : wall.y - from.y) / delta;
   if (t <= 0 || t > 1) return false;
-  return Math.abs(from[along] + t * (to[along] - from[along]) - wall[along]) <= WALL_HALF;
+  return Math.abs(wall.vertical
+    ? from.y + t * (to.y - from.y) - wall.y
+    : from.x + t * (to.x - from.x) - wall.x) <= WALL_HALF;
 }
 
 export function tagSpeed(it: boolean, boosted: boolean, slowed: boolean) {
@@ -209,8 +209,10 @@ function move(state: TagState, actor: Actor, ms: number): void {
   const dashEnd = (actor.dashReady ?? 0) - DASH_COOLDOWN_MS + DASH_MS;
   const dashMs = Math.min(ms, Math.max(0, dashEnd - state.time));
   const speed = tagSpeed(actor.id === state.it, (actor.speedUntil ?? 0) > state.time, (actor.slowUntil ?? 0) > state.time);
-  const distance = speed * (actor.id === BOT ? ms * 0.85 : ms + dashMs * 0.9) / 1000;
-  Object.assign(actor, tagDestination(actor, actor.dx * distance, actor.dy * distance, state.walls));
+  const distance = speed * (ms + dashMs * 0.9) / 1000;
+  const to = tagDestination(actor, actor.dx * distance, actor.dy * distance, state.walls);
+  actor.x = to.x;
+  actor.y = to.y;
 }
 
 // 화면에서 다음 발을 내디딜 위치에도 서버와 같은 경계·벽 판정을 적용한다.
@@ -225,18 +227,39 @@ export function tagDestination(actor: Point, dx: number, dy: number, walls: Pick
   return to;
 }
 
-function interact(state: TagState, actors: Actor[]): void {
+// 기본 격자에서 획득 반경은 칸 반폭보다 작아 현재 칸의 아이템만 검사하면 된다.
+// 저장된 배치나 순서가 다르면 원래 순차 탐색을 유지한다.
+function regularGrid(items: Pickup[]) {
+  return items.length === ITEM_SIDE ** 2 && items.every((p, i) =>
+    p.x === (i % ITEM_SIDE + 0.5) * ITEM_STEP - TAG_EDGE &&
+    p.y === (Math.floor(i / ITEM_SIDE) + 0.5) * ITEM_STEP - TAG_EDGE);
+}
+
+function collectible(p: Pickup, actor: Actor, now: number) {
+  return p.readyAt <= now && (p.x - actor.x) ** 2 + (p.y - actor.y) ** 2 <= 1.2 ** 2;
+}
+
+function interact(state: TagState, actors: Actor[], grid: boolean): void {
   for (const actor of actors) {
     if (actor.item) continue;
-    const item = state.items.find(p => p.readyAt <= state.time && (p.x - actor.x) ** 2 + (p.y - actor.y) ** 2 <= 1.2 ** 2);
-    if (item) {
-      actor.item = item.kind;
-      item.readyAt = state.time + RESPAWN_MS;
+    let item: Pickup | undefined;
+    if (grid) {
+      const col = Math.floor((actor.x + TAG_EDGE) / ITEM_STEP);
+      const row = Math.floor((actor.y + TAG_EDGE) / ITEM_STEP);
+      item = state.items[row * ITEM_SIDE + col];
+      if (!item || !collectible(item, actor, state.time)) continue;
+    } else {
+      item = state.items.find(p => collectible(p, actor, state.time));
+      if (!item) continue;
     }
+    actor.item = item.kind;
+    item.readyAt = state.time + RESPAWN_MS;
   }
+  if (!state.traps.length) return;
   state.traps = state.traps.filter(trap => {
     if (trap.until <= state.time) return false;
-    const victim = actors.find(a => a.id !== trap.owner && Math.hypot(a.x - trap.x, a.y - trap.y) <= 1.2);
+    const victim = actors.find(a => a.id !== trap.owner && Math.abs(a.x - trap.x) <= 1.2 &&
+      Math.hypot(a.x - trap.x, a.y - trap.y) <= 1.2);
     if (!victim) return true;
     if (victim.id !== state.it || (victim.shieldUntil ?? 0) <= state.time) victim.slowUntil = state.time + 3000;
     return false;
@@ -248,9 +271,8 @@ export function advanceTag(state: TagState, until: number, runs: Record<string, 
   if (!Number.isFinite(until) || until < state.time) return;
   restore(state);
   const actors = active(state);
-  const bot = state.actors[BOT];
-  const human = bot && actors.find(actor => actor !== bot);
-  while (state.time < until && state.it) {
+  const grid = regularGrid(state.items);
+  while (state.time < until && actors.length) {
     let next = Math.min(state.time + 30, until);
     if (state.nextTagAt > state.time) next = Math.min(next, state.nextTagAt);
     for (const wall of state.walls) next = Math.min(next, wall.until);
@@ -259,24 +281,22 @@ export function advanceTag(state: TagState, until: number, runs: Record<string, 
       if (actor.slowUntil && actor.slowUntil > state.time) next = Math.min(next, actor.slowUntil);
     }
     const ms = next - state.time;
-    const it = state.actors[state.it];
-    if (bot && human) {
-      const sign = bot === it ? 1 : -1;
-      steerTag(state, BOT, sign * (human.x - bot.x), sign * (human.y - bot.y));
-    }
+    const it = state.it ? state.actors[state.it] : null;
     for (const actor of actors) {
       if (actor !== it) actor.safeMs += ms;
       move(state, actor, ms);
     }
     state.time = next;
-    state.walls = state.walls.filter(wall => wall.until > state.time);
-    interact(state, actors);
-    if (state.time < state.nextTagAt) continue;
+    if (state.walls.length) state.walls = state.walls.filter(wall => wall.until > state.time);
+    interact(state, actors, grid);
+    if (!it || state.time < state.nextTagAt) continue;
     let closest = TOUCH;
     let caught: Actor | undefined;
     for (const actor of actors) {
       if (actor === it || (actor.shieldUntil ?? 0) > state.time) continue;
-      const distance = Math.hypot(actor.x - it.x, actor.y - it.y);
+      const dx = actor.x - it.x;
+      if (Math.abs(dx) > closest) continue;
+      const distance = Math.hypot(dx, actor.y - it.y);
       if (distance > closest || state.walls.some(wall => crosses(it, actor, wall))) continue;
       closest = distance;
       caught = actor;
@@ -295,7 +315,7 @@ export function advanceTag(state: TagState, until: number, runs: Record<string, 
   }
   for (const actor of actors) {
     const run = runs[actor.id];
-    if (!run) continue; // 연습 봇은 순위에서 제외합니다.
+    if (!run) continue;
     run.played = true;
     run.value = seconds(actor);
   }

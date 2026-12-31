@@ -1,18 +1,26 @@
 "use client";
 
-import { useCallback, useEffect, useState, useSyncExternalStore, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { TossCheckout } from "./TossCheckout";
-import { PHASE_LABELS } from "@/components/shared";
+import { GameArt, games, PHASE_LABELS } from "@/components/shared";
+import programs from "@/content/programs.json";
 import catalog from "@/content/games.json";
-import type { GameMode, RoomEntry } from "@/game/protocol";
-import { loadFreeRoom, saveFreeRoom, saveAdmin } from "@/room/storage";
+import { isArena } from "@/game/engine";
+import { MAX_SOLO_PLAYERS, type GameMode, type RoomEntry } from "@/game/protocol";
+import { loadCreation, beginCreation, clearCreation, loadFreeRoom, saveFreeRoom, saveAdmin } from "@/room/storage";
 import { useNow } from "@/room/useRoom";
 
+const teamCount = games.filter(g => !isArena(g.kind)).length;
+const sample = programs.find(program => program.id === "quick")?.games
+  .flatMap(id => games.filter(game => game.id === id)) ?? [];
 const REFRESH_MS = 30000;
 /** 자동 갱신은 15분 뒤 멈춥니다. 켜 둔 탭이 요청을 계속 만들지 않게 합니다. */
 const MAX_AUTO_REFRESH = 30;
 const ERRORS: Record<string, string> = {
+  ROOM_NOT_FOUND: "열려 있는 방을 찾지 못했어요. 개설 직후라면 잠시 뒤 한 번 더 확인해 주세요.",
+  NO_CODE: "방을 준비하지 못했어요. 잠시 후 다시 확인해 주세요.",
   PAYMENT_UNAVAILABLE: "결제 내역을 확인하지 못했어요. 잠시 후 다시 시도하세요.",
   PAYMENT_REQUIRED: "결제 확인을 먼저 완료해 주세요.",
   DAILY_LIMIT: "같은 브라우저 정보로 오늘 이미 방을 만들었어요. 한국 시간 자정 이후 다시 이용해 주세요.",
@@ -26,10 +34,20 @@ const panel = "rounded-2xl border border-line bg-panel p-5";
 const button = "rounded-lg bg-gold px-4 py-2 font-bold text-night disabled:opacity-50";
 const quiet = "rounded-lg border border-line px-4 py-2 font-bold";
 
+class RoomError extends Error {
+  readonly code: string;
+  readonly known: boolean;
+  constructor(code: string) {
+    super(ERRORS[code] ?? "요청 결과를 확인하지 못했어요. 잠시 후 다시 확인해 주세요.");
+    this.code = code;
+    this.known = Object.hasOwn(ERRORS, code) && code !== "NO_CODE";
+  }
+}
+
 async function post<T>(path: string, body: object): Promise<T> {
-  const response = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const response = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(45000) });
   const data = (await response.json()) as T & { error?: string };
-  if (!response.ok) throw new Error(ERRORS[data.error ?? ""] ?? "요청을 처리하지 못했어요.");
+  if (!response.ok) throw new RoomError(data.error ?? "");
   return data;
 }
 
@@ -63,14 +81,21 @@ export function Dashboard() {
 
   if (!rooms) {
     return (
-      <main className="mx-auto flex min-h-dvh max-w-md flex-col justify-center gap-8 p-6">
+      <main className="mx-auto flex min-h-dvh max-w-5xl flex-col gap-6 px-4 py-7 sm:px-7">
         <header>
-          <h1 className="text-4xl font-black text-gold">{catalog.site.name}</h1>
-          <p className="mt-2 text-mist">{catalog.site.tagline}</p>
+          <Link href="/" className="text-sm font-bold text-cyan-200">← {catalog.site.name} 홈</Link>
+          <h1 className="mt-4 text-3xl font-black sm:text-4xl">행사에 맞는 방 만들기</h1>
+          <p className="mt-2 text-mist">진행자 한 명만 방을 만들면 참가자는 QR 코드로 입장할 수 있어요.</p>
+          <nav className="mt-4 flex gap-2 text-sm font-bold md:hidden" aria-label="이용 방식">
+            <a href="#trial" className="flex-1 rounded-xl border border-cyan-300/60 p-3 text-center text-cyan-200">10분 무료</a>
+            <a href="#day-pass" className="flex-1 rounded-xl border border-gold/60 p-3 text-center text-gold">1일권 구매·사용</a>
+          </nav>
         </header>
         {recent && <a className="text-center font-bold text-cyan-200 underline" href={`/backstage/?room=${recent}`}>최근 방으로 돌아가기 · {recent} (만료 전까지)</a>}
-        <TicketRoomForm free />
-        <div id="day-pass"><TicketRoomForm /></div>
+        <div className="grid gap-5 md:grid-cols-2">
+          <TicketRoomForm free />
+          <TicketRoomForm />
+        </div>
         <details><summary className="mb-3 cursor-pointer text-mist">슈퍼 관리자 로그인</summary>
         <form onSubmit={login} className={`${panel} flex flex-col gap-3`}>
           <h2 className="text-lg font-bold">슈퍼 관리자 대시보드</h2>
@@ -91,6 +116,8 @@ export function Dashboard() {
 
 type RoomPassView = { id: string; issuedAt: number; expiresAt: number; redeemedAt: number | null; roomCode: string | null; revokedAt: number | null };
 
+type Created = { code: string; adminToken: string };
+
 function TicketRoomForm({ free = false }: { free?: boolean }) {
   const router = useRouter();
   const [ticketCode, setTicketCode] = useState("");
@@ -98,39 +125,106 @@ function TicketRoomForm({ free = false }: { free?: boolean }) {
   const [mode, setMode] = useState<GameMode>("team");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [missing, setMissing] = useState(false);
+  const pending = useSyncExternalStore(noSubscribe, () => loadCreation(free), () => null);
+  const locked = useRef(false);
+  const active = busy || !!pending;
+
+  function enter(room: Created, key: string) {
+    if (!room.code || !room.adminToken || !saveAdmin(room.code, room.adminToken)) {
+      throw new Error("진행 권한을 저장하지 못했어요. 브라우저 저장을 허용하고 방을 다시 찾아 주세요.");
+    }
+    saveFreeRoom(room.code);
+    clearCreation(free, key);
+    router.push(`/backstage/?room=${room.code}`);
+  }
 
   async function create(event: FormEvent) {
     event.preventDefault();
+    if (locked.current) return;
+    const existing = loadCreation(free);
+    const key = existing ?? beginCreation(free);
+    if (!key) {
+      setError("방을 만들기 전에 사이트 데이터 저장을 허용해 주세요. 진행 권한을 저장할 수 없어요.");
+      return;
+    }
+    locked.current = true;
     setBusy(true);
     setError("");
+    setMissing(false);
     try {
-      const room = await post<{ code: string; adminToken: string }>("/api/rooms", free ? { free, title, mode } : { ticketCode, title, mode });
-      saveAdmin(room.code, room.adminToken);
-      saveFreeRoom(room.code);
-      router.push(`/backstage/?room=${room.code}`);
+      const room = existing
+        ? await post<Created>("/api/rooms/recover", { creationKey: key })
+        : await post<Created>("/api/rooms", { ...(free ? { free } : { ticketCode }), title, mode, creationKey: key });
+      enter(room, key);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "방을 만들지 못했어요.");
+      if (cause instanceof RoomError) {
+        if (!existing && cause.known) clearCreation(free, key);
+        if (existing && cause.code === "ROOM_NOT_FOUND") setMissing(true);
+        setError(cause.message);
+      } else {
+        setError("방 개설 결과를 받지 못했어요. 다시 결제하지 말고 이 브라우저에서 방을 찾아 주세요.");
+      }
     } finally {
+      locked.current = false;
       setBusy(false);
     }
   }
 
   return (
-    <form onSubmit={create} className={`${panel} flex flex-col gap-3`}>
-      {free ? <>
-        <h2 className="text-xl font-black text-gold">무료 체험 · 10분</h2>
-        <p className="text-sm leading-6 text-mist">{catalog.site.freeInfo}</p>
-      </> : <>
-      <h2 className="text-lg font-bold">1일 이용권으로 방 만들기</h2>
-      <p className="text-sm text-mist">{catalog.site.passInfo}</p>
-      <TossCheckout onIssued={setTicketCode} />
-      <a className="text-sm font-bold text-cyan-200 underline" href={`mailto:${catalog.site.contactEmail}?subject=${encodeURIComponent("연말 대항전 1일권 구매 문의")}`}>1일권 구매 및 결제 문의</a>
-      <label className="flex flex-col gap-1 text-sm text-mist">이용권 코드<input required maxLength={12} value={ticketCode} onChange={event => setTicketCode(event.target.value.toUpperCase())} className={field} /></label>
+    <form onSubmit={create} id={free ? "trial" : "day-pass"} aria-label={free ? "무료 체험" : "1일 이용권"}
+      className={`${panel} flex min-w-0 scroll-mt-4 flex-col gap-4 ${free ? "border-cyan-300/30" : "border-gold/50"}`}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-xl font-black">{free ? "무료 체험" : "1일 이용권"}</h2>
+        <span className={`rounded-full px-3 py-1 text-sm font-bold ${free ? "bg-cyan-300/10 text-cyan-200" : "bg-gold/10 text-gold"}`}>
+          {free ? "10분 · 무료" : "24시간 · 1,000원"}
+        </span>
+      </div>
+      <p className="text-sm leading-6 text-mist">{free ? catalog.site.freeInfo : catalog.site.passInfo}</p>
+      {free && sample.length > 0 && <div className="hidden rounded-xl border border-line bg-night/60 p-4 md:block">
+        <p className="mb-3 text-sm font-bold text-cyan-200">개인전에서 짧게 체험하기</p>
+        <ol className="grid grid-cols-3 gap-2">
+          {sample.map(game => <li className="grid justify-items-center gap-2 text-center text-xs font-bold [&>span]:w-full" key={game.id}>
+            <GameArt game={game} compact />{game.name}
+          </li>)}
+        </ol>
+        <p className="mt-3 text-xs leading-5 text-mist">방 설정을 마치고 참가자를 초대한 뒤 게임 선택에서 ‘짧은 체험’을 골라 보세요.</p>
+      </div>}
+      {!free && <>
+        <TossCheckout onIssued={setTicketCode} disabled={active || !!ticketCode.trim()} />
+        <a className="text-sm font-bold text-cyan-200 underline" href={`mailto:${catalog.site.contactEmail}?subject=${encodeURIComponent("연말 대항전 1일권 구매 문의")}`}>1일권 구매 및 결제 문의</a>
+        <label className="flex flex-col gap-1 text-sm text-mist">이용권 코드
+          <input disabled={active} required autoComplete="off" spellCheck={false} minLength={12} maxLength={16} placeholder="발급받은 12자리 코드"
+            value={ticketCode} onChange={event => setTicketCode(event.target.value.toUpperCase().replace(/[\s-]/g, "").slice(0, 12))} className={field} />
+        </label>
       </>}
-      <label className="flex flex-col gap-1 text-sm text-mist">방 이름<input maxLength={30} value={title} onChange={event => setTitle(event.target.value)} placeholder="예: 행사 게임" className={field} /></label>
-      <fieldset className="flex gap-4 text-sm text-mist"><legend>진행 방식</legend><label className="flex items-center gap-2"><input type="radio" checked={mode === "team"} onChange={() => setMode("team")} />조 대항전</label><label className="flex items-center gap-2"><input type="radio" checked={mode === "solo"} onChange={() => setMode("solo")} />개인전</label></fieldset>
-      {error && <p role="alert" className="text-sm text-berry">{error}</p>}
-      <button disabled={busy || (!free && !ticketCode.trim())} className="rounded-lg bg-gold py-3 font-bold text-night disabled:opacity-50">{busy ? "만드는 중…" : free ? "무료로 방 만들기" : "이용권으로 방 만들기"}</button>
+      <fieldset disabled={active} className="mt-auto grid gap-3">
+        <label className="flex flex-col gap-1 text-sm text-mist">방 이름 (선택)
+          <input maxLength={30} value={title} onChange={event => setTitle(event.target.value)} placeholder="예: 행사 게임" className={field} />
+        </label>
+        <fieldset className="grid grid-cols-2 gap-2 text-sm">
+          <legend className="mb-2 text-mist">진행 방식</legend>
+          {(["team", "solo"] as const).map(option => (
+            <label key={option} className={`flex cursor-pointer flex-wrap items-center gap-2 rounded-xl border p-3 ${mode === option ? "border-cyan-300 bg-cyan-300/10" : "border-line"}`}>
+              <input type="radio" name="mode" checked={mode === option} onChange={() => setMode(option)} className="accent-cyan-300" />
+              <b>{option === "team" ? "조 대항전" : "개인전"}</b>
+              <span className="w-full text-xs text-mist">{option === "team" ? `${teamCount}종 · 조별 점수` : `${games.length}종 · 최대 ${MAX_SOLO_PLAYERS}명`}</span>
+            </label>
+          ))}
+        </fieldset>
+        <p className="text-xs leading-5 text-mist">{mode === "team" ? "방 설정에서 조 이름을 입력하세요." : "레이싱, 비행, 펄스 아레나를 함께 즐길 수 있어요."} 참가자가 등록하면 진행 방식은 변경할 수 없어요.</p>
+      </fieldset>
+      {pending && !busy && <p className="text-sm text-cyan-100">이전에 개설을 요청한 방이 있어요. 진행 권한을 다시 확인할 수 있어요.</p>}
+      {error && <p role="alert" className="text-sm text-rose-200">{error}</p>}
+      <button disabled={busy || (!pending && !free && ticketCode.length !== 12)}
+        className={`rounded-xl py-3 font-black text-night disabled:opacity-50 ${free ? "bg-cyan-300" : "bg-gold"}`}>
+        {busy ? "확인 중…" : pending ? "개설한 방 찾기" : free ? "무료로 방 만들기" : "이용권으로 방 만들기"}
+      </button>
+      {missing && pending && <button type="button" className="min-h-11 text-sm underline" onClick={() => {
+        clearCreation(free, pending);
+        setMissing(false);
+        setError("");
+      }}>이전 요청을 닫고 새 방 준비하기</button>}
     </form>
   );
 }

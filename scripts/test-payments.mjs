@@ -51,6 +51,39 @@ test("다른 주문 쿠키와 금액 변조를 승인 요청 전에 차단",asyn
   assert.equal(request.mock.callCount(),0);
 });
 
+test("승인 응답이 끊기고 조회가 늦으면 동일 주문으로 다시 확인한다", async t => {
+  const {api, order, passes} = fixture();
+  const {cookie, details, payment} = await order();
+  let visible = false;
+  t.mock.method(globalThis, "fetch", async url => {
+    if (url.endsWith("/confirm")) throw new Error("timeout");
+    return visible ? Response.json(payment) : new Response(null, {status:404});
+  });
+  const confirm = () => api("confirm", cookie, details);
+  assert.equal((await confirm()).status, 503);
+  assert.equal(passes.size, 0);
+  visible = true;
+  assert.equal((await confirm()).status, 200);
+  assert.equal(passes.size, 1);
+});
+
+test("신규 구매가 꺼져도 서버 확인이 가능한 기존 주문은 같은 브라우저에서 복구", async t => {
+  const {env, api, order} = fixture();
+  const {cookie, payment, details} = await order();
+  t.mock.method(globalThis, "fetch", async () => Response.json(payment));
+  delete env.TOSS_CLIENT_KEY;
+  assert.equal((await api("order","",{})).status, 503);
+  const config = await (await api("config",cookie)).json();
+  assert.equal(config.clientKey, null);
+  assert.equal(config.hasOrder, true);
+  assert.equal((await (await api("config")).json()).hasOrder, false);
+  assert.ok((await (await api("recent", cookie)).json()).code);
+  assert.ok(await stillPaid(env, details.orderId, Date.parse(payment.approvedAt)));
+  delete env.TOSS_SECRET_KEY;
+  assert.equal((await api("recent",cookie)).status, 503);
+  await assert.rejects(stillPaid(env,details.orderId,Date.parse(payment.approvedAt)));
+});
+
 test("승인 3시간 후에도 원래 만료 시각 고정, 중복·응답 유실 복구, 사용 뒤 재발급 차단",async t=>{
   const {api,order,passes,env}=fixture();
   const {cookie,details,payment}=await order();

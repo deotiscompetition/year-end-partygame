@@ -3,6 +3,7 @@ import { z } from "zod";
 import { AVATAR_CELLS, AVATAR_PALETTE, isAvatarBase, type AvatarBase } from "./avatar";
 import { RHYTHM_LANES, type GameDef, type Run, type TeamRank } from "./engine";
 import type { ArenaFrame } from "./arena";
+import type { LandView } from "./territory";
 
 export const MAX_PLAYERS = 500;
 export const MAX_SOLO_PLAYERS = 50;
@@ -33,7 +34,7 @@ export function maskName(name: string): string {
 export const displayName = (player: { nickname: string; name: string }) => `${player.nickname} (${maskName(player.name)})`;
 
 /** display는 "닉네임 (가린 이름)", value는 경주 화면 막대 길이에 쓰는 값입니다. */
-export type TopPlayer = { nickname: string; display: string; teamId: string; label: string; value: number };
+export type TopPlayer = { nickname: string; display: string; teamId: string; label: string; value: number; landSide?: number };
 /** mvps는 해당 라운드 개인 1등입니다. 동점이면 여러 명입니다. */
 export type PlayedGame = { gameId: string; winners: string[]; mvps: TopPlayer[] };
 export type GameMode = "team" | "solo";
@@ -83,6 +84,7 @@ export function withDuration(def: GameDef, durations: Record<string, number>): G
 
 /** 모두가 받는 방 상태. 참가자 수에 따라 커지지 않습니다. */
 export type StageView = {
+  land?: LandView;
   access?: "trial" | "day";
   expiresAt: number;
   code: string;
@@ -115,6 +117,7 @@ export type PlazaPlayer = { id: string; nickname: string; teamId: string; avatar
 export type TagLooks = Record<string, Pick<PlazaPlayer, "avatar" | "avatarBase">>;
 
 export type Personal = {
+  landSide?: number;
   avatar: string | null;
   avatarBase: AvatarBase;
   playerId: string; teamId: string; name: string; nickname: string; run: Run | null; rank: number | null; ranked: number;
@@ -153,7 +156,11 @@ export const clientMessage = z.discriminatedUnion("t", [
   z.strictObject({ t: z.literal("tagMove"), x: z.number().min(-1).max(1), y: z.number().min(-1).max(1) }),
   z.strictObject({ t: z.literal("avatar"), avatar: z.string().length(AVATAR_CELLS).regex(new RegExp("^[0-" + AVATAR_PALETTE.length + "]+$")).nullable(), avatarBase: z.custom<AvatarBase>(isAvatarBase) }),
   // at은 입력이 실제로 일어난 서버 기준 시각입니다. 묶어 보내도 골인 순서가 밀리지 않습니다.
-  z.strictObject({ t: z.literal("input"), inputs: z.array(z.strictObject({ at: z.number(), input: gameInput })).min(1).max(40) }),
+  z.strictObject({ t: z.literal("input"), startedAt: z.number().int().optional(), inputs: z.array(z.strictObject({ at: z.number(), input: gameInput })).min(1).max(40) }),
+  z.strictObject({ t: z.literal("fieldMove"), startedAt: z.number().int(),
+    x: z.number().min(-1).max(1), y: z.number().min(-1).max(1),
+    angle: z.number().min(-Math.PI).max(Math.PI), pitch: z.number().min(-1.51).max(1.4),
+    active: z.boolean() }),
   z.strictObject({
     t: z.literal("setup"),
     title: text(30),
@@ -162,7 +169,7 @@ export const clientMessage = z.discriminatedUnion("t", [
     billboardLines: z.tuple([text(40), text(40), text(40)]),
     billboardTicker: text(300),
     teams: z.array(text(12)).max(MAX_TEAMS),
-    gameIds: z.array(z.string().max(20)).min(1).max(30),
+    gameIds: z.array(z.string().max(20)).min(1).max(64),
     durations: z.record(z.string().max(20), z.number().int().min(MIN_DURATION_SEC).max(MAX_DURATION_SEC)),
   }),
   z.strictObject({ t: z.literal("openSelect") }),

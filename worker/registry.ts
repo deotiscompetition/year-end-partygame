@@ -2,6 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import type { RoomEntry } from "../src/game/protocol";
 
 const PREFIX = "room:";
+type StoredRoom = RoomEntry & { recoveryHash?: string };
 const PASS_PREFIX = "pass:";
 
 export type RoomPass = {
@@ -50,8 +51,18 @@ export class Registry extends DurableObject {
       await this.ctx.storage.setAlarm((today + 1) * 86_400_000 - 32_400_000);
   }
 
-  async upsert(entry: RoomEntry): Promise<void> {
+  async upsert(entry: StoredRoom): Promise<void> {
     await this.ctx.storage.put(PREFIX + entry.code, entry);
+  }
+
+  async recoverCreatedRoom(hash: string) {
+    const rooms = await this.ctx.storage.list<StoredRoom>({ prefix: PREFIX });
+    for (const room of rooms.values()) {
+      if (room.recoveryHash === hash && room.expiresAt > Date.now()) {
+        return { code: room.code, adminToken: room.adminToken };
+      }
+    }
+    return null;
   }
 
   async remove(code: string): Promise<void> {
@@ -59,12 +70,16 @@ export class Registry extends DurableObject {
   }
 
   async list(): Promise<RoomEntry[]> {
-    const stored = await this.ctx.storage.list<RoomEntry>({ prefix: PREFIX });
+    const stored = await this.ctx.storage.list<StoredRoom>({ prefix: PREFIX });
     const now = Date.now();
     const alive = [...stored.values()].filter(entry => entry.expiresAt > now);
     const expired = [...stored.entries()].filter(([, entry]) => entry.expiresAt <= now).map(([key]) => key).slice(0, 128);
     if (expired.length) await this.ctx.storage.delete(expired);
-    return alive.sort((a, b) => b.createdAt - a.createdAt);
+    return alive.sort((a, b) => b.createdAt - a.createdAt).map(entry => {
+      const publicEntry = { ...entry };
+      delete publicEntry.recoveryHash;
+      return publicEntry;
+    });
   }
 
   async issuePass(pass: RoomPass): Promise<void> {

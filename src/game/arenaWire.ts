@@ -9,12 +9,17 @@ export function encodeArena(frame: ArenaFrame, startedAt: number): string {
   const packet: ArenaPacket = { t: "arena1", startedAt, frame: {} };
   for (const [key, value] of Object.entries(frame)) {
     packet.frame[key] = value;
-    if (!Array.isArray(value) || value.length < 3 || typeof value[0] !== "object") continue;
+    if (!Array.isArray(value) || value.length < 3 || !value[0] || typeof value[0] !== "object") continue;
     const columns = Object.keys(value[0]);
     const rows: unknown[][] = [];
-    for (const row of value) {
-      const keys = Object.keys(row);
-      if (keys.length !== columns.length || keys.some((k,i) => k !== columns[i])) break;
+    // 한 행이라도 필드 순서나 개수가 다르면 원본 배열로 보낸다.
+    pack: for (const row of value) {
+      if (!row || typeof row !== "object") break;
+      if (rows.length) {
+        const keys = Object.keys(row);
+        if (keys.length !== columns.length) break;
+        for (let i = 0; i < keys.length; i++) if (keys[i] !== columns[i]) break pack;
+      }
       const fields = Object.values(row);
       if (fields.includes(undefined)) break;
       rows.push(fields);

@@ -119,16 +119,12 @@ export function steerFlight(state: DriveState, id: string, x: number, y: number)
   x = clamp(x);
   y = clamp(y);
   const scale = FLIGHT_SPEED / Math.max(1, Math.hypot(x, y));
-  const prev = car.stick;
-  const stick: Stick = {
-    x: x * scale, y: y * scale, vx: prev?.vx ?? 0, vy: prev?.vy ?? 0,
-    until: state.time + STICK_MS,
-  };
+  const stick: Stick = car.stick ??= { x: 0, y: 0, vx: 0, vy: 0, until: 0 };
   // 경계에 닿은 뒤 같은 쪽으로 미는 유지 신호는 최초 접촉 시각을 보존한다.
-  if (prev && prev.until > state.time && prev.x * x > 0 && car.x === Math.sign(x)) {
-    stick.cliffAt = prev.cliffAt;
-  }
-  car.stick = stick;
+  if (stick.until <= state.time || stick.x * x <= 0 || car.x !== Math.sign(x)) stick.cliffAt = undefined;
+  stick.x = x * scale;
+  stick.y = y * scale;
+  stick.until = state.time + STICK_MS;
 }
 
 // 조이스틱을 놓은 뒤에는 남은 관성을 취소하고 입력 방향의 다음 정수 칸으로 이동한다.
@@ -322,7 +318,8 @@ function move(state: DriveState, car: Driver, until: number) {
     const changeAt = stick ? stick.until + (held ? 0 : response.brakeMs) : until;
     let end = Math.min(until, limit, Math.max(now, changeAt));
     if (held && stick.x && car.edgeLock === undefined) {
-      if (stick.cliffAt === undefined) {
+      // 최고 속도로도 경계에 닿을 수 없는 구간에서는 접촉 시각 계산을 생략한다.
+      if (stick.cliffAt === undefined && 1 - Math.abs(car.x) <= FLIGHT_SPEED * (end - now) / 1000 + 1e-9) {
         const touch = edgeTime(car.x, stick.vx, stick.x, response.steer, (end - now) / 1000, Math.sign(stick.x));
         if (touch !== undefined) stick.cliffAt = now + touch * 1000 + CLIFF_MS;
       }
@@ -342,12 +339,12 @@ function move(state: DriveState, car: Driver, until: number) {
     car.speed = (accelerating || turbo) && now >= limit ? 25 : speed + acceleration * dt;
     if (stick) {
       fly(car, stick, held, dt, held ? response.steer : response.brake);
-      if (!held && now >= changeAt) delete car.stick;
+      if (!held && now >= changeAt) car.stick = undefined;
     } else if (grip && car.slide) {
       car.slide.elapsed += now - previous;
       const motion = slideAt(car.slide, car.lane, grip);
       car.x = motion.x;
-      if (motion.done) delete car.slide;
+      if (motion.done) car.slide = undefined;
     } else {
       const side = dt * 1000 / LANE_MS;
       car.x = Math.abs(car.lane - car.x) <= side + 1e-6 ? car.lane : car.x + Math.sign(car.lane - car.x) * side;
@@ -356,10 +353,10 @@ function move(state: DriveState, car: Driver, until: number) {
         car.altitude = Math.abs(delta) <= side + 1e-6 ? car.targetAltitude : car.altitude + Math.sign(delta) * side;
       }
     }
-    if (car.edgeLock !== undefined && car.x !== car.edgeLock) delete car.edgeLock;
+    if (car.edgeLock !== undefined && car.x !== car.edgeLock) car.edgeLock = undefined;
     // 이분 탐색 오차(최대 420ms / 2^32)로 정확히 250ms인 입력이 한 틱 늦어지지 않게 한다.
     if (held && stick.cliffAt !== undefined && now + 1e-7 >= stick.cliffAt) {
-      delete stick.cliffAt;
+      stick.cliffAt = undefined;
       if (car.x === Math.sign(stick.x)) hitEdge(car, now, "cliff");
     }
     // 미끄러질 때도 목표 차선 중심을 처음 통과한 순간 한 번만 충전한다.
@@ -388,34 +385,40 @@ export function advanceDrive(state: DriveState, until: number, runs: Record<stri
 }
 
 export function driveFrame(state: DriveState): DriveFrame {
-  const online = Object.values(state.drivers).filter(car => car.online);
-  // Keep columns identical across players so arena1 can pack collision frames.
-  const showEdge = online.some(car => car.edgeHit && car.slowUntil > state.time);
+  const online: Driver[] = [];
+  let showEdge = false;
+  for (const car of Object.values(state.drivers)) {
+    if (!car.online) continue;
+    online.push(car);
+    if (car.edgeHit && car.slowUntil > state.time) showEdge = true;
+  }
   function player(car: Driver): Player {
     restore(car);
     const { id, name, x, distance, speed, altitude, drift, charge, item, rings } = car;
-    return {
+    const row: Player = {
       // 가속을 여러 틱으로 나눠 더해도 반올림 경계에서 표시 속도가 같도록 한다.
       id, name, x, distance: Math.floor(distance * 10) / 10, speed: Math.round(speed + 1e-10),
       altitude, drift, charge, item, rings, driftReady: car.driftUntil > state.time,
       shieldMs: Math.max(0, Math.ceil(car.shieldUntil - state.time)),
       boostMs: Math.max(0, Math.ceil(car.boostUntil - state.time)),
-      ...(showEdge ? { edgeHit: car.slowUntil > state.time ? car.edgeHit ?? null : null } : {}),
     };
+    // 충돌 시에도 모든 행의 열을 통일해 arena1 압축을 유지한다.
+    if (showEdge) row.edgeHit = car.slowUntil > state.time ? car.edgeHit ?? null : null;
+    return row;
   }
   const rank = (a: Player, b: Player) => b.distance - a.distance;
   const course = { road: state.road, ...(state.weather ? { weather: state.weather } : {}) };
   if (!state.flight) return { ...course, players: online.map(player).sort(rank) };
   const players = online.map(car => {
-    const base = player(car);
+    const row = player(car) as Player & FlightStatus;
     const slowMs = Math.max(0, Math.ceil(car.slowUntil - state.time - 1e-7));
     const targetAltitude = car.targetAltitude ?? car.altitude;
-    return {
-      ...base, targetAltitude,
-      vx: car.stick?.vx ?? Math.sign(car.lane - car.x) * 1000 / LANE_MS,
-      vy: car.stick?.vy ?? Math.sign(targetAltitude - car.altitude) * 1000 / LANE_MS,
-      impact: slowMs && !base.edgeHit ? car.impact ?? "mine" : null, slowMs,
-    };
+    row.targetAltitude = targetAltitude;
+    row.vx = car.stick?.vx ?? Math.sign(car.lane - car.x) * 1000 / LANE_MS;
+    row.vy = car.stick?.vy ?? Math.sign(targetAltitude - car.altitude) * 1000 / LANE_MS;
+    row.impact = slowMs && !row.edgeHit ? car.impact ?? "mine" : null;
+    row.slowMs = slowMs;
+    return row;
   });
   return { ...course, flight: true, players: players.sort(rank) };
 }

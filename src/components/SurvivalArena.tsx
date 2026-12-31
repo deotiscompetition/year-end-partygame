@@ -243,6 +243,7 @@ export function SurvivalArena({ frame, looks, playerId, onMove }: Props) {
               <circle cx={me.x + .5} cy={me.y + .5} r=".64" fill="#fff152" stroke="#121525" strokeWidth=".2" />
             </svg>
             <strong role="status">{me.stunMs > 0 ? `기절 ${(Math.ceil(me.stunMs / 100) / 10).toFixed(1)}초`
+              : players.length === 1 && frame.survival === "zombie" ? "혼자 연습 중"
               : restarting ? "새 웨이브 준비" : me.infected ? "생존자 감염시키기" : goal}</strong>
           </div>
           <Stick key={me.id} onMove={onMove} />

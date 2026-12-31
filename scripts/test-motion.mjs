@@ -141,23 +141,35 @@ test("중도 입장 및 술래 재접속 후 위치·점수·보관·대시·남
   near(state.actors.p1.x - x, 10.5 * 1.9 * 0.1);
 });
 
-test("연습 봇 추격·교체, 참가자 추가 때 봇 제거, 구형 저장 상태 복원", () => {
+test("혼자 이동·아이템 연습 후 실제 참가자 입장 시 술래 배정 및 구형 저장 상태 복원", () => {
   const state = match(1);
-  assert.equal(state.it, "tag-bot");
+  assert.equal(state.it, null);
+  assert.deepEqual(tagFrame(state).players.map(p=>p.id), ["p0"]);
   const scores = runs();
+  steerTag(state, "p0", 1, 1);
+  advanceTag(state, 800, scores);
+  assert.equal(framePlayer(state, "p0").item, "shield");
+  dashTag(state, "p0");
   advanceTag(state, 3500, scores);
-  assert.equal(state.it, "p0");
-  assert.ok(scores.p0.value > 3);
+  assert.equal(state.it, null);
+  assert.equal(scores.p0.value, 3.5);
   const before = framePlayer(state, "p0");
+  assert.ok(before.x > 20 && before.dashMs > 0);
   delete state.items;
   delete state.traps;
   delete state.walls;
   const restored = saved(state);
   syncTagPlayers(restored, players.slice(0, 2), 1);
-  assert.equal(restored.actors["tag-bot"], undefined);
+  assert.equal(restored.it, "p1");
+  assert.equal(framePlayer(restored, "p1").freezeMs, 2000);
   assert.deepEqual(framePlayer(restored, "p0"), before);
   assert.equal(tagFrame(restored).items.length, 64);
   advanceTag(restored, 3600, {});
+  syncTagPlayers(restored, players.slice(0, 1), 1);
+  assert.equal(restored.it, null);
+  advanceTag(restored, 3800, scores);
+  syncTagPlayers(restored, players.slice(0, 2), 0);
+  assert.equal(framePlayer(restored, "p1").freezeMs, 1700);
 });
 
 test("16구역마다 네 종류 배치, 자동 획득·한 개 보관·사용·재생성", () => {
@@ -189,6 +201,23 @@ test("16구역마다 네 종류 배치, 자동 획득·한 개 보관·사용·�
     advanceTag(game, 8010, {});
     assert.deepEqual(tagFrame(game).items, items);
   }
+});
+
+test("50명 아이템 격자 판정은 순서가 다른 저장 상태의 순차 탐색과 일치", () => {
+  const state = newTag(0);
+  const roster = Array.from({length:50}, (_,i)=>({id:"p"+i,nickname:"선수"+i}));
+  syncTagPlayers(state, roster, 17);
+  for (const [i, {id}] of roster.entries()) {
+    const p = state.items[i];
+    Object.assign(state.actors[id], {x:p.x + (i % 2 ? 1.19 : 1.21), y:p.y});
+  }
+  Object.assign(state.actors.p0, {x:TAG_EDGE, y:TAG_EDGE});
+  const legacy = saved(state);
+  legacy.items.reverse();
+  for (const s of [state, legacy]) advanceTag(s, 80, {});
+  legacy.items.reverse();
+  assert.deepEqual(tagFrame(state), tagFrame(legacy));
+  assert.equal(tagFrame(state).items.length, 39);
 });
 
 test("스피드 4초 후 일반 이동 속도로 복귀, 방패 4초 동안 접촉 방지", () => {

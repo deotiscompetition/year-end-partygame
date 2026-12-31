@@ -23,7 +23,7 @@ type Actor = Omit<WaterFrame["players"][number], "shield" | "trappedMs" | "block
 };
 type Throw = Point & { owner: string; dx: number; dy: number; until: number };
 
-/** 시각은 모두 서버 기준 밀리초입니다. 난수와 봇 타이머도 함께 저장합니다. */
+/** 시각은 모두 서버 기준 밀리초입니다. */
 export type WaterState = {
   time: number; random: number; size: number;
   walls: number[]; crates: number[]; pads: number[]; nextPad: number; nextItem: number;
@@ -31,10 +31,8 @@ export type WaterState = {
   items: WaterFrame["items"];
   bombs: Throw[];
   splashes: { cell: number; until: number }[];
-  botThinkAt: number; botThrowAt: number;
 };
 
-const BOT = "water-bot";
 const ITEMS: ItemKind[] = ["speed", "capacity", "power", "ride"];
 const THROW_SPEED = 8;
 const COOLDOWN = 2000;
@@ -53,7 +51,7 @@ function pick(state: WaterState, n: number): number {
 export function newWater(now: number, seed: number, count: number): WaterState {
   const state: WaterState = {
     time: now, random: seed >>> 0, size: 1, pads: [], walls: [], crates: [], nextPad: 0, nextItem: 0,
-    actors: {}, items: [], bombs: [], splashes: [], botThinkAt: now, botThrowAt: now + 650,
+    actors: {}, items: [], bombs: [], splashes: [],
   };
   grow(state, count);
   state.nextItem = pick(state, ITEMS.length);
@@ -114,10 +112,10 @@ function revive(state: WaterState, actor: Actor, occupied: Set<number>): void {
 export function syncWaterPlayers(state: WaterState, online: { id: string; nickname: string }[]): void {
   const names = new Map(online.map(player => [player.id, player.nickname]));
   grow(state, names.size);
-  if (names.size === 1) names.set(BOT, "연습 봇");
-  else if (state.actors[BOT]) {
-    delete state.actors[BOT];
-    state.bombs = state.bombs.filter(bomb => bomb.owner !== BOT);
+  // 이전 버전의 가상 참가자가 던진 투척물도 함께 정리한다.
+  if (state.actors["water-bot"]) {
+    delete state.actors["water-bot"];
+    state.bombs = state.bombs.filter(bomb => bomb.owner !== "water-bot");
   }
   const occupied = new Set<number>();
   for (const actor of Object.values(state.actors)) {
@@ -170,13 +168,13 @@ export function blockWater(state: WaterState, id: string, pressed: boolean): voi
   }
 }
 
-function clearLine(size: number, from: Point, to: Point, solids: Set<number>, endCell = -1): boolean {
+function clearLine(size: number, from: Point, to: Point, solids: Set<number>): boolean {
   const steps = Math.ceil(distance(from, to) * 8);
   for (let i = 1; i < steps; i++) {
     const x = from.x + (to.x - from.x) * i / steps;
     const y = from.y + (to.y - from.y) * i / steps;
     const cell = Math.round(y) * size + Math.round(x);
-    if (cell !== endCell && solids.has(cell)) return false;
+    if (solids.has(cell)) return false;
   }
   return true;
 }
@@ -278,72 +276,12 @@ function move(state: WaterState, actor: Actor, ms: number, solids: Set<number>):
   }
 }
 
-/** 가까워도 벽에 가려진 상대에게는 수로를 따라 접근합니다. */
-function approach(state: WaterState, bot: Actor, human: Actor, solids: Set<number>): void {
-  const { size } = state;
-  const start = cellOf(size, bot), end = cellOf(size, human);
-  const seen = new Set([start]);
-  const queue = [{ cell: start, first: start }];
-  for (const { cell, first } of queue) {
-    if (cell === end) {
-      const point = center(size, first);
-      const dx = point.x - bot.x, dy = point.y - bot.y;
-      const length = Math.max(1, Math.hypot(dx, dy));
-      steerWater(state, BOT, dx / length, dy / length);
-      return;
-    }
-    for (const next of [cell - 1, cell + 1, cell - size, cell + size]) {
-      if (next < 0 || next >= size * size || seen.has(next) || solids.has(next)) continue;
-      if (Math.abs(next % size - cell % size) > 1) continue;
-      seen.add(next);
-      queue.push({ cell: next, first: cell === start ? next : first });
-    }
-  }
-}
-
-/** 봇은 가까운 위험을 막고, 시야가 트이면 상대를 겨눕니다. 가려진 동안에는 상자를 엽니다. */
-function think(state: WaterState, bot: Actor, human: Actor, solids: Set<number>): void {
-  const { time, size } = state;
-  state.botThinkAt = time + 150;
-  if (state.bombs.some(b => b.owner === human.id && distance(b, bot) < 2 && (bot.x - b.x) * b.dx + (bot.y - b.y) * b.dy > 0)) {
-    blockWater(state, BOT, true);
-  }
-  let target: Point = human;
-  if (!human.hp || distance(bot, human) > range(bot) || !clearLine(size, bot, human, solids)) {
-    let best = range(bot);
-    for (const crate of state.crates) {
-      const pos = center(size, crate);
-      const d = distance(bot, pos);
-      if (d < best && clearLine(size, bot, pos, solids, crate)) {
-        target = pos;
-        best = d;
-      }
-    }
-    if (target === human) {
-      approach(state, bot, human, solids);
-      return;
-    }
-  }
-  const d = distance(bot, target);
-  const dx = (target.x - bot.x) / (d || 1), dy = (target.y - bot.y) / (d || 1);
-  const close = target === human ? 2.2 : 0.5;
-  steerWater(state, BOT, d > close ? dx : 0, d > close ? dy : 0);
-  if (d > 0 && d <= range(bot) && time >= state.botThrowAt && bot.blockUntil <= time) {
-    bot.dx = dx;
-    bot.dy = dy;
-    dropWater(state, BOT);
-    state.botThrowAt = time + 1100;
-  }
-}
-
 export function advanceWater(state: WaterState, until: number, runs: Record<string, Run>): void {
   if (!Number.isFinite(until) || until < state.time) return;
   const actors = active(state);
-  const bot = state.actors[BOT], human = bot && actors.find(actor => actor !== bot);
   const crates = new Set(state.crates), solids = new Set([...state.walls, ...crates]);
   // 최대 25ms 간격으로 충돌을 검사하고 투척 종료와 부활 시각에서 정확히 끊습니다.
   while (state.time < until) {
-    if (bot?.hp && human && state.time >= state.botThinkAt) think(state, bot, human, solids);
     let next = Math.min(until, state.time + 25);
     for (const bomb of state.bombs) next = Math.min(next, bomb.until);
     for (const actor of actors) if (!actor.hp && actor.trappedUntil > state.time) next = Math.min(next, actor.trappedUntil);
@@ -360,7 +298,7 @@ export function advanceWater(state: WaterState, until: number, runs: Record<stri
   }
   for (const actor of Object.values(state.actors)) {
     const run = runs[actor.id];
-    if (!run || actor.id === BOT) continue;
+    if (!run) continue;
     if (actor.online) run.played = true;
     run.value = actor.score;
   }

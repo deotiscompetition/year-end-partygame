@@ -1,19 +1,48 @@
-// 새로고침해도 권한을 유지하기 위한 브라우저 저장값입니다. 관리자 토큰은 URL에 넣지 않습니다.
+// 영구 저장이 차단된 브라우저에서도 같은 탭을 새로고침하면 다시 연결할 수 있다.
 const read = (key: string) => {
-  try {
-    return localStorage.getItem(key);
-  } catch {
-    return null;
+  for (const store of ["sessionStorage", "localStorage"] as const) {
+    try {
+      const value = window[store].getItem(key);
+      if (value !== null) return value;
+    } catch { /* 다른 저장소를 확인한다. */ }
   }
+  return null;
 };
+
 const write = (key: string, value: string | null) => {
-  try {
-    if (value === null) localStorage.removeItem(key);
-    else localStorage.setItem(key, value);
-  } catch {
-    // 사생활 보호 모드 등에서는 저장 없이 진행합니다.
+  try { sessionStorage.removeItem(key); } catch { /* 저장소가 차단된 경우 */ }
+  for (const store of ["localStorage", "sessionStorage"] as const) {
+    try {
+      if (value === null) window[store].removeItem(key);
+      else window[store].setItem(key, value);
+      if (read(key) === value) return true;
+    } catch { /* 다른 저장소를 시도한다. */ }
   }
+  return false;
 };
+
+export function canSaveProgress() {
+  const key = "checkRoomStorage";
+  const ok = write(key, "1");
+  write(key, null);
+  return ok;
+}
+
+const creationKey = (free: boolean) => free ? "creatingTrial" : "creatingDay";
+export function loadCreation(free: boolean) {
+  const key = read(creationKey(free));
+  return key && /^[a-f0-9]{64}$/.test(key) ? key : null;
+}
+
+export function beginCreation(free: boolean) {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  const key = Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
+  return write(creationKey(free), key) ? key : null;
+}
+
+export function clearCreation(free: boolean, key: string) {
+  if (loadCreation(free) === key) write(creationKey(free), null);
+}
 
 export const loadAdmin = (code: string) => read(`admin:${code}`);
 export const saveAdmin = (code: string, token: string) => write(`admin:${code}`, token);

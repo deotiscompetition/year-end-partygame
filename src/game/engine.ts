@@ -1,6 +1,16 @@
 // 서버(Worker)와 폰이 함께 쓰는 순수 게임 규칙입니다. 같은 입력이면 양쪽 결과가 항상 같아야 합니다.
 
-export type GameKind = "counter" | "quiz" | "race" | "gauge" | "reflex" | "memory" | "updown" | "typing" | "rhythm" | "tag" | "blaster" | "water" | "drive" | "flight" | "wall" | "lava" | "zombie" | "relay" | "trail";
+import { applyPaint } from "./paint.ts";
+import { applyGarden } from "./garden.ts";
+import { applyFruit } from "./fruit.ts";
+import { applyPipes } from "./pipes.ts";
+import type { FieldKind } from "./fieldArena";
+
+// 기존 실시간 종목은 개인전 전용이다. 소풍 경기장은 조 대항전에도 열린다.
+const fieldIds: ReadonlySet<string> = new Set<FieldKind>(["paint","territory","garden","fruit","pipes"]);
+export const isFieldGame = (id?: string | null): id is FieldKind => !!id && fieldIds.has(id);
+
+export type GameKind = "field" | "territory" | "counter" | "quiz" | "race" | "gauge" | "reflex" | "memory" | "updown" | "typing" | "rhythm" | "tag" | "blaster" | "water" | "drive" | "flight" | "wall" | "lava" | "zombie" | "relay" | "trail";
 
 export const arenas = ["tag", "blaster", "water", "drive", "flight", "wall", "lava", "zombie", "relay", "trail"];
 export const isArena = (id?: string | null) => !!id && arenas.includes(id);
@@ -26,6 +36,7 @@ export type GameDef = {
 
 /** 팀 하나의 게임 진행 상태. 값이 전부 직렬화 가능해야 합니다. */
 export type Run = {
+  field?: number[];
   value: number;
   index: number;
   wrong: number;
@@ -37,6 +48,7 @@ export type Run = {
 };
 
 export type GameInput =
+  | { type: "field"; index: number; cells: number[]; action: number }
   | { type: "count"; n: number }
   | { type: "answer"; index: number; choice: number }
   | { type: "foot"; foot: "L" | "R" }
@@ -224,6 +236,19 @@ export function applyInput(def: GameDef, run: Run, input: GameInput, seed: numbe
   const next = { ...run, played: true };
   const finish = (value: number) => ({ ...next, value, finishedAt: now });
   switch (input.type) {
+    case "field": {
+      if (def.kind !== "field" || input.index !== run.index || !Array.isArray(input.cells) ||
+        input.cells.length < 1 || input.cells.length > 36 ||
+        !input.cells.every(cell => Number.isInteger(cell) && cell >= 0 && cell < 36) ||
+        !Number.isInteger(input.action) || input.action < 0 || input.action > 7) return run;
+      switch (def.id) {
+        case "paint": return applyPaint(run, input, seed);
+        case "garden": return applyGarden(run, input, seed);
+        case "fruit": return applyFruit(run, input, seed);
+        case "pipes": return applyPipes(run, input, seed);
+        default: return run;
+      }
+    }
     case "count":
       return def.kind === "counter" ? { ...next, value: run.value + input.n } : run;
     case "foot": {
